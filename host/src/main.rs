@@ -5,7 +5,6 @@ mod usbip;
 mod usbmuxd;
 
 use std::collections::HashMap;
-use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -29,9 +28,6 @@ use crate::usbip::{
 };
 use crate::usbmuxd::{AttachedDevice, UsbmuxEvent, connect_device, next_event, open_listener};
 
-const VHCI_RULE_CONTENT: &str = "SUBSYSTEM==\"platform\", KERNEL==\"vhci_hcd.0\", RUN+=\"/bin/chgrp input /sys%p/attach /sys%p/detach /sys%p/status\", RUN+=\"/bin/chmod 0660 /sys%p/attach /sys%p/detach\"\n";
-const VHCI_MODPROBE_CONTENT: &str = "vhci-hcd\n";
-
 #[derive(Parser, Debug)]
 #[command(
     name = "upad-host",
@@ -50,9 +46,6 @@ struct Cli {
 
     #[arg(long, value_name = "FILTER", num_args = 0..=1, default_missing_value = "")]
     list_tablets: Option<String>,
-
-    #[arg(long, value_name = "DIR", num_args = 0..=1, default_missing_value = ".")]
-    generate_rules: Option<PathBuf>,
 
     #[arg(long)]
     tcp: Option<String>,
@@ -115,41 +108,6 @@ fn run_list_tablets(filter: &str) {
     }
 }
 
-fn run_generate_rules(dir: &Path) -> i32 {
-    if let Err(e) = fs::create_dir_all(dir) {
-        eprintln!("failed to create {}: {e}", dir.display());
-        return 1;
-    }
-
-    let rules_path = dir.join("99-vhci.rules");
-    let modprobe_path = dir.join("vhci-hcd.conf");
-
-    if let Err(e) = fs::write(&rules_path, VHCI_RULE_CONTENT) {
-        eprintln!("failed to write {}: {e}", rules_path.display());
-        return 1;
-    }
-    if let Err(e) = fs::write(&modprobe_path, VHCI_MODPROBE_CONTENT) {
-        eprintln!("failed to write {}: {e}", modprobe_path.display());
-        return 1;
-    }
-
-    println!("wrote {}", rules_path.display());
-    println!("wrote {}", modprobe_path.display());
-    println!("install and activate with:");
-    println!(
-        "  sudo cp {} /etc/modules-load.d/vhci-hcd.conf",
-        modprobe_path.display()
-    );
-    println!("  sudo modprobe vhci-hcd");
-    println!(
-        "  sudo cp {} /etc/udev/rules.d/99-vhci.rules",
-        rules_path.display()
-    );
-    println!("  sudo udevadm control --reload-rules");
-    println!("  sudo udevadm trigger --subsystem-match=platform --attr-match=driver=vhci_hcd");
-    0
-}
-
 fn run_check(usbmuxd_socket: &Path, profile: &TabletProfile) -> i32 {
     let mut exit_code = 0;
 
@@ -157,7 +115,7 @@ fn run_check(usbmuxd_socket: &Path, profile: &TabletProfile) -> i32 {
         Ok(()) => println!("vhci_hcd: ok (/sys/devices/platform/vhci_hcd.0 accessible)"),
         Err(e) => {
             println!("vhci_hcd: error ({e})");
-            println!("hint: run `upad-host --generate-rules` and install the generated files");
+            println!("hint: load vhci-hcd and install host/99-vhci.rules to /etc/udev/rules.d/");
             exit_code = 1;
         }
     }
@@ -400,10 +358,6 @@ async fn main() {
         return;
     }
 
-    if let Some(dir) = cli.generate_rules {
-        std::process::exit(run_generate_rules(&dir));
-    }
-
     let Some(profile) = resolve_tablet_profile(&cli.tablet) else {
         eprintln!(
             "unknown tablet '{}'; run `--list-tablets` to see all {} supported profiles",
@@ -421,7 +375,9 @@ async fn main() {
         Ok(tablet) => tablet,
         Err(e) => {
             eprintln!("failed to attach virtual USB tablet via vhci_hcd: {e}");
-            eprintln!("run `upad-host --generate-rules` and install the generated rules");
+            eprintln!(
+                "load vhci-hcd and install host/99-vhci.rules to /etc/udev/rules.d/99-vhci.rules"
+            );
             std::process::exit(1);
         }
     };
