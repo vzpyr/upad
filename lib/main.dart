@@ -52,10 +52,7 @@ class _UpadAppState extends State<UpadApp> {
   Future<void> _initServices() async {
     await _applySystemUi(_settings.fullscreen);
     final info = await _bridge.getDeviceInfo();
-    _server.updateDeviceMetadata(
-      deviceName: info.name,
-      aspectRatio: 311.0 / 216.0,
-    );
+    _server.updateDeviceMetadata(deviceName: info.name, aspectRatio: 1.0);
     await _bridge.setKeepScreenAwake(_settings.keepScreenAwake);
     await _server.start();
   }

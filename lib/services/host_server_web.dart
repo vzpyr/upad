@@ -9,7 +9,7 @@ class HostServer extends ChangeNotifier {
 
   UpadSettings _settings;
   String _deviceName;
-  double _aspectRatio = 311.0 / 216.0;
+  double _aspectRatio = 1.0;
 
   ConnectionPhase _phase = ConnectionPhase.listening;
   int _packetsSent = 0;
