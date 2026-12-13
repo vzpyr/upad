@@ -5,7 +5,7 @@ use std::path::PathBuf;
 use serde::Deserialize;
 use tokio::process::Command;
 
-use crate::usbip::TabletProfile;
+use crate::tablets::TabletProfile;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TabletArea {
@@ -188,7 +188,7 @@ pub async fn query_active_tablet_area(profile: &TabletProfile) -> TabletArea {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::usbip::resolve_tablet_profile;
+    use crate::tablets::resolve_tablet_profile;
 
     #[test]
     fn parses_otd_getareas_output() {

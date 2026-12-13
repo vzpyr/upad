@@ -29,8 +29,8 @@ cargo run --release
 
 ### Options
 
-- `--tablet <id>`: Emulated OTD tablet profile (`pth-860`, `pth-660`, `ctl-4100`).
-- `--list-tablets`: List supported emulated tablet profiles.
+- `--tablet <id>`: Emulated OTD tablet profile (e.g. `wacom-pth-860`, `wacom-pth-660`, `wacom-ctl-6100`, `xp-pen-deco-01-v3`).
+- `--list-tablets [FILTER]`: List all 97 supported emulated tablet profiles (optionally filtered).
 - `--generate-rules [DIR]`: Generate `99-vhci.rules` and `vhci-hcd.conf` into `DIR` (defaults to `.`) and print install commands.
 - `--port 49200`: TCP port forwarded to the iPadOS app over `usbmuxd`.
 - `--usbmuxd-socket /var/run/usbmuxd`: Path to the `usbmuxd` Unix socket.

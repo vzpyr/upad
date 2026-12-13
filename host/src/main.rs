@@ -1,5 +1,6 @@
 mod otd;
 mod protocol;
+mod tablets;
 mod usbip;
 mod usbmuxd;
 
@@ -22,9 +23,9 @@ use crate::protocol::{
     FLAG_IN_RANGE, FLAG_TIP_CONTACT, Frame, HostStatusPayload, PencilReport, PongPayload,
     read_frame, write_frame,
 };
+use crate::tablets::{TABLET_PROFILES, TabletProfile, resolve_tablet_profile};
 use crate::usbip::{
-    TABLET_PROFILES, TabletProfile, VirtualTablet, check_vhci_accessible, find_hidraw_path,
-    is_otd_virtual_device_present, resolve_tablet_profile,
+    VirtualTablet, check_vhci_accessible, find_hidraw_path, is_otd_virtual_device_present,
 };
 use crate::usbmuxd::{AttachedDevice, UsbmuxEvent, connect_device, next_event, open_listener};
 
@@ -47,8 +48,8 @@ struct Cli {
     #[arg(long, default_value = "pth-860")]
     tablet: String,
 
-    #[arg(long)]
-    list_tablets: bool,
+    #[arg(long, value_name = "FILTER", num_args = 0..=1, default_missing_value = "")]
+    list_tablets: Option<String>,
 
     #[arg(long, value_name = "DIR", num_args = 0..=1, default_missing_value = ".")]
     generate_rules: Option<PathBuf>,
@@ -93,22 +94,23 @@ impl HostState {
     }
 }
 
-fn run_list_tablets() {
+fn run_list_tablets(filter: &str) {
+    let q = filter.trim().to_ascii_lowercase();
     for profile in TABLET_PROFILES {
+        if !q.is_empty()
+            && !profile.id.contains(&q)
+            && !profile.otd_name.to_ascii_lowercase().contains(&q)
+        {
+            continue;
+        }
         println!(
-            "{:<10} {:<16} {}x{} mm  max={}x{}  pressure={}  rotation={}",
+            "{:<30} {:<30} {:.1}x{:.1} mm  ratio={:.3}  p={}",
             profile.id,
             profile.otd_name,
             profile.width_mm,
             profile.height_mm,
-            profile.max_x,
-            profile.max_y,
-            profile.max_pressure,
-            if profile.supports_rotation {
-                "yes"
-            } else {
-                "no"
-            }
+            profile.width_mm / profile.height_mm,
+            profile.max_pressure
         );
     }
 }
@@ -393,8 +395,8 @@ async fn run_usbmuxd_loop(socket_path: PathBuf, port: u16, state: Arc<HostState>
 async fn main() {
     let cli = Cli::parse();
 
-    if cli.list_tablets {
-        run_list_tablets();
+    if let Some(filter) = cli.list_tablets {
+        run_list_tablets(&filter);
         return;
     }
 
@@ -403,8 +405,11 @@ async fn main() {
     }
 
     let Some(profile) = resolve_tablet_profile(&cli.tablet) else {
-        eprintln!("unknown tablet '{}'; available tablets:", cli.tablet);
-        run_list_tablets();
+        eprintln!(
+            "unknown tablet '{}'; run `--list-tablets` to see all {} supported profiles",
+            cli.tablet,
+            TABLET_PROFILES.len()
+        );
         std::process::exit(1);
     };
 

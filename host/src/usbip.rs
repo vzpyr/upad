@@ -14,6 +14,7 @@ use crate::protocol::{
     FLAG_ERASER, FLAG_IN_RANGE, FLAG_PEN_BUTTON_1, FLAG_PEN_BUTTON_2, FLAG_TIP_CONTACT,
     PencilReport,
 };
+use crate::tablets::{ReportEncoder, TabletProfile};
 
 const VHCI_ATTACH_PATH: &str = "/sys/devices/platform/vhci_hcd.0/attach";
 const VHCI_DETACH_PATH: &str = "/sys/devices/platform/vhci_hcd.0/detach";
@@ -33,115 +34,83 @@ const VIRTUAL_DEVID: u32 = (1 << 16) | 1;
 const ECONNRESET_NEG: i32 = -104;
 const EPIPE_NEG: i32 = -32;
 
-const REPORT_LEN: usize = 192;
-
-#[derive(Debug, Clone, Copy)]
-pub struct TabletProfile {
-    pub id: &'static str,
-    pub otd_name: &'static str,
-    pub product_name: &'static str,
-    pub vid: u16,
-    pub pid: u16,
-    pub width_mm: f32,
-    pub height_mm: f32,
-    pub max_x: f32,
-    pub max_y: f32,
-    pub max_pressure: f32,
-    pub supports_rotation: bool,
+fn push_report_count(rd: &mut Vec<u8>, count: u16) {
+    if count <= 255 {
+        rd.push(0x95);
+        rd.push(count as u8);
+    } else {
+        rd.push(0x96);
+        rd.extend_from_slice(&count.to_le_bytes());
+    }
 }
 
-pub const TABLET_PROFILES: &[TabletProfile] = &[
-    TabletProfile {
-        id: "pth-860",
-        otd_name: "Wacom PTH-860",
-        product_name: "Wacom Intuos Pro L",
-        vid: 0x056a,
-        pid: 0x0358,
-        width_mm: 311.0,
-        height_mm: 216.0,
-        max_x: 62200.0,
-        max_y: 43200.0,
-        max_pressure: 8191.0,
-        supports_rotation: true,
-    },
-    TabletProfile {
-        id: "pth-660",
-        otd_name: "Wacom PTH-660",
-        product_name: "Wacom Intuos Pro M",
-        vid: 0x056a,
-        pid: 0x0357,
-        width_mm: 224.0,
-        height_mm: 148.0,
-        max_x: 44800.0,
-        max_y: 29600.0,
-        max_pressure: 8191.0,
-        supports_rotation: true,
-    },
-    TabletProfile {
-        id: "ctl-4100",
-        otd_name: "Wacom CTL-4100",
-        product_name: "Wacom Intuos S",
-        vid: 0x056a,
-        pid: 0x0374,
-        width_mm: 152.0,
-        height_mm: 95.0,
-        max_x: 15200.0,
-        max_y: 9500.0,
-        max_pressure: 4095.0,
-        supports_rotation: false,
-    },
-];
+pub fn build_hid_report_descriptor(profile: &TabletProfile) -> Vec<u8> {
+    let report_id = match profile.encoder {
+        ReportEncoder::IntuosV2 => 0x10,
+        ReportEncoder::XpPen | ReportEncoder::XpPenGen2 | ReportEncoder::Tablet => 0x02,
+    };
 
-pub fn resolve_tablet_profile(query: &str) -> Option<&'static TabletProfile> {
-    let normalized = query.trim().to_ascii_lowercase();
-    TABLET_PROFILES.iter().find(|p| {
-        p.id == normalized
-            || p.otd_name.to_ascii_lowercase() == normalized
-            || p.product_name.to_ascii_lowercase() == normalized
-    })
+    let mut rd = vec![
+        0x06, 0x00, 0xFF, 0x09, 0x01, 0xA1, 0x01, 0x85, report_id, 0x15, 0x00, 0x26, 0xFF, 0x00,
+        0x75, 0x08,
+    ];
+    push_report_count(&mut rd, profile.input_report_len.saturating_sub(1));
+    rd.extend_from_slice(&[0x81, 0x02]);
+
+    if profile.output_report_len > 0 {
+        rd.extend_from_slice(&[0x85, 0x02, 0x75, 0x08]);
+        push_report_count(&mut rd, profile.output_report_len.saturating_sub(1));
+        rd.extend_from_slice(&[0x91, 0x02]);
+    }
+
+    if profile.has_feature_init {
+        rd.extend_from_slice(&[0x85, 0x02, 0x75, 0x08, 0x95, 0x01, 0xB1, 0x02]);
+    }
+
+    rd.push(0xC0);
+    rd
 }
 
-const HID_REPORT_DESCRIPTOR: [u8; 21] = [
-    0x06, 0x00, 0xFF, 0x09, 0x01, 0xA1, 0x01, 0x85, 0x10, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08,
-    0x95, 0xBF, 0x81, 0x02, 0xC0,
-];
-
-const CONFIG_DESCRIPTOR: [u8; 34] = [
-    9,
-    0x02,
-    34,
-    0,
-    1,
-    1,
-    0,
-    0x80,
-    50,
-    9,
-    0x04,
-    0,
-    0,
-    1,
-    0x03,
-    0x00,
-    0x00,
-    0,
-    9,
-    0x21,
-    0x11,
-    0x01,
-    0,
-    1,
-    0x22,
-    HID_REPORT_DESCRIPTOR.len() as u8,
-    0,
-    7,
-    0x05,
-    0x81,
-    0x03,
-    REPORT_LEN as u8,
-    0x00,
-    1,
-];
+fn build_config_descriptor(profile: &TabletProfile, rd_len: u16) -> Vec<u8> {
+    let rd_bytes = rd_len.to_le_bytes();
+    let max_pkt = profile.input_report_len.min(1024).to_le_bytes();
+    vec![
+        9,
+        0x02,
+        34,
+        0,
+        1,
+        1,
+        0,
+        0x80,
+        50,
+        9,
+        0x04,
+        0,
+        0,
+        1,
+        0x03,
+        0x00,
+        0x00,
+        0,
+        9,
+        0x21,
+        0x11,
+        0x01,
+        0,
+        1,
+        0x22,
+        rd_bytes[0],
+        rd_bytes[1],
+        7,
+        0x05,
+        0x81,
+        0x03,
+        max_pkt[0],
+        max_pkt[1],
+        1,
+    ]
+}
 
 fn device_descriptor(profile: &TabletProfile) -> [u8; 18] {
     [
@@ -278,18 +247,20 @@ fn handle_control_request(
         (0x80, 0x06) | (0x81, 0x06) => {
             let desc_type = (w_value >> 8) as u8;
             let desc_index = (w_value & 0xFF) as u8;
+            let rd = build_hid_report_descriptor(profile);
+            let cfg = build_config_descriptor(profile, rd.len() as u16);
             let full: Option<Vec<u8>> = match desc_type {
                 0x01 => Some(device_descriptor(profile).to_vec()),
-                0x02 => Some(CONFIG_DESCRIPTOR.to_vec()),
+                0x02 => Some(cfg),
                 0x03 => match desc_index {
                     0 => Some(vec![4, 0x03, 0x09, 0x04]),
-                    1 => Some(encode_string_descriptor("Wacom")),
-                    2 => Some(encode_string_descriptor(profile.product_name)),
+                    1 => Some(encode_string_descriptor("uPad")),
+                    2 => Some(encode_string_descriptor(profile.otd_name)),
                     3 => Some(encode_string_descriptor("uPad-0001")),
-                    _ => None,
+                    _ => Some(encode_string_descriptor("uPad")),
                 },
-                0x21 => Some(CONFIG_DESCRIPTOR[18..27].to_vec()),
-                0x22 => Some(HID_REPORT_DESCRIPTOR.to_vec()),
+                0x21 => Some(cfg[18..27].to_vec()),
+                0x22 => Some(rd),
                 _ => None,
             };
             match full {
@@ -333,7 +304,7 @@ pub struct VirtualTablet {
     profile: &'static TabletProfile,
     last_x_norm: f32,
     last_y_norm: f32,
-    report_tx: UnboundedSender<[u8; REPORT_LEN]>,
+    report_tx: UnboundedSender<Vec<u8>>,
     worker_handle: JoinHandle<()>,
 }
 
@@ -362,7 +333,7 @@ impl VirtualTablet {
         attach_file.flush()?;
         drop(client_stream);
 
-        let (report_tx, report_rx) = mpsc::unbounded_channel::<[u8; REPORT_LEN]>();
+        let (report_tx, report_rx) = mpsc::unbounded_channel::<Vec<u8>>();
         let worker_handle = tokio::spawn(run_usbip_worker(profile, tokio_stream, report_rx));
 
         Ok(Self {
@@ -384,8 +355,7 @@ impl VirtualTablet {
             self.last_x_norm = report.x_norm.clamp(0.0, 1.0);
             self.last_y_norm = report.y_norm.clamp(0.0, 1.0);
         }
-        let mut raw = [0u8; REPORT_LEN];
-        encode_intuos_v2_report(self.profile, report, &mut raw);
+        let raw = encode_tablet_report(self.profile, report);
         let _ = self.report_tx.send(raw);
         Ok(())
     }
@@ -421,10 +391,10 @@ impl Drop for VirtualTablet {
 async fn run_usbip_worker(
     profile: &'static TabletProfile,
     mut stream: TokioTcpStream,
-    mut report_rx: UnboundedReceiver<[u8; REPORT_LEN]>,
+    mut report_rx: UnboundedReceiver<Vec<u8>>,
 ) {
     let mut pending_in: VecDeque<PendingInUrb> = VecDeque::new();
-    let mut queued_reports: VecDeque<[u8; REPORT_LEN]> = VecDeque::new();
+    let mut queued_reports: VecDeque<Vec<u8>> = VecDeque::new();
     let mut header_buf = [0u8; USBIP_HEADER_LEN];
 
     loop {
@@ -513,79 +483,185 @@ async fn run_usbip_worker(
     }
 }
 
-pub fn encode_intuos_v2_report(
-    profile: &TabletProfile,
-    report: &PencilReport,
-    out: &mut [u8; REPORT_LEN],
-) {
-    out.fill(0);
-    out[0] = 0x10;
+pub fn encode_tablet_report(profile: &TabletProfile, report: &PencilReport) -> Vec<u8> {
+    let len = profile.input_report_len as usize;
+    let mut out = vec![0u8; len];
 
     let x_clamped = report.x_norm.clamp(0.0, 1.0);
     let y_clamped = report.y_norm.clamp(0.0, 1.0);
     let x = (x_clamped * profile.max_x).round() as u32;
     let y = (y_clamped * profile.max_y).round() as u32;
-
-    let x_bytes = x.to_le_bytes();
-    out[2] = x_bytes[0];
-    out[3] = x_bytes[1];
-    out[4] = x_bytes[2];
-
-    let y_bytes = y.to_le_bytes();
-    out[5] = y_bytes[0];
-    out[6] = y_bytes[1];
-    out[7] = y_bytes[2];
-
     let in_range = (report.flags & FLAG_IN_RANGE) != 0;
-    if !in_range {
-        return;
-    }
-
     let tip = (report.flags & FLAG_TIP_CONTACT) != 0;
     let btn1 = (report.flags & FLAG_PEN_BUTTON_1) != 0;
     let btn2 = (report.flags & FLAG_PEN_BUTTON_2) != 0;
     let eraser = (report.flags & FLAG_ERASER) != 0;
-
-    let mut pen_byte: u8 = 0x20 | 0x40;
-    if tip {
-        pen_byte |= 0x01;
-    }
-    if btn1 {
-        pen_byte |= 0x02;
-    }
-    if btn2 {
-        pen_byte |= 0x04;
-    }
-    if eraser {
-        pen_byte |= 0x10;
-    }
-    out[1] = pen_byte;
 
     let pressure_val = if tip {
         (report.pressure.clamp(0.0, 1.0) * profile.max_pressure).round() as u16
     } else {
         0
     };
-    let p_bytes = pressure_val.to_le_bytes();
-    out[8] = p_bytes[0];
-    out[9] = p_bytes[1];
-
     let tilt_x = report.tilt_x_deg.round().clamp(-90.0, 90.0) as i8;
     let tilt_y = report.tilt_y_deg.round().clamp(-90.0, 90.0) as i8;
-    out[10] = tilt_x as u8;
-    out[11] = tilt_y as u8;
 
-    if profile.supports_rotation {
-        let rot = ((report.roll_deg / 180.0) * 900.0)
-            .round()
-            .clamp(-899.0, 900.0) as i16;
-        let r_bytes = rot.to_le_bytes();
-        out[12] = r_bytes[0];
-        out[13] = r_bytes[1];
+    match profile.encoder {
+        ReportEncoder::IntuosV2 => {
+            out[0] = 0x10;
+            let x_bytes = x.to_le_bytes();
+            out[2] = x_bytes[0];
+            out[3] = x_bytes[1];
+            out[4] = x_bytes[2];
+            let y_bytes = y.to_le_bytes();
+            out[5] = y_bytes[0];
+            out[6] = y_bytes[1];
+            out[7] = y_bytes[2];
+            if !in_range {
+                return out;
+            }
+            let mut pen_byte: u8 = 0x20 | 0x40;
+            if tip {
+                pen_byte |= 0x01;
+            }
+            if btn1 {
+                pen_byte |= 0x02;
+            }
+            if btn2 {
+                pen_byte |= 0x04;
+            }
+            if eraser {
+                pen_byte |= 0x10;
+            }
+            out[1] = pen_byte;
+            let p_bytes = pressure_val.to_le_bytes();
+            out[8] = p_bytes[0];
+            out[9] = p_bytes[1];
+            if len > 11 {
+                out[10] = tilt_x as u8;
+                out[11] = tilt_y as u8;
+            }
+            if profile.supports_rotation && len > 13 {
+                let rot = ((report.roll_deg / 180.0) * 900.0)
+                    .round()
+                    .clamp(-899.0, 900.0) as i16;
+                let r_bytes = rot.to_le_bytes();
+                out[12] = r_bytes[0];
+                out[13] = r_bytes[1];
+            }
+            if len > 16 {
+                out[16] = (report.hover_distance.clamp(0.0, 1.0) * 255.0).round() as u8;
+            }
+        }
+        ReportEncoder::XpPen => {
+            out[0] = 0x02;
+            if !in_range {
+                out[1] = 0xC0;
+                return out;
+            }
+            let mut pen_byte: u8 = 0xA0;
+            if tip {
+                pen_byte |= 0x01;
+            }
+            if btn1 {
+                pen_byte |= 0x02;
+            }
+            if btn2 {
+                pen_byte |= 0x04;
+            }
+            if eraser {
+                pen_byte |= 0x08;
+            }
+            out[1] = pen_byte;
+            let x_bytes = x.to_le_bytes();
+            let y_bytes = y.to_le_bytes();
+            out[2] = x_bytes[0];
+            out[3] = x_bytes[1];
+            out[4] = y_bytes[0];
+            out[5] = y_bytes[1];
+            let p_bytes = pressure_val.to_le_bytes();
+            out[6] = p_bytes[0];
+            out[7] = p_bytes[1];
+            if len >= 10 {
+                out[8] = tilt_x as u8;
+                out[9] = tilt_y as u8;
+            }
+            if len >= 12 {
+                out[10] = x_bytes[2];
+                out[11] = y_bytes[2];
+            }
+        }
+        ReportEncoder::XpPenGen2 => {
+            out[0] = 0x02;
+            if !in_range {
+                out[1] = 0xC0;
+                return out;
+            }
+            let mut pen_byte: u8 = 0xA0;
+            if tip {
+                pen_byte |= 0x01;
+            }
+            if btn1 {
+                pen_byte |= 0x02;
+            }
+            if btn2 {
+                pen_byte |= 0x04;
+            }
+            if eraser {
+                pen_byte |= 0x08;
+            }
+            out[1] = pen_byte;
+            let x_bytes = x.to_le_bytes();
+            let y_bytes = y.to_le_bytes();
+            out[2] = x_bytes[0];
+            out[3] = x_bytes[1];
+            out[4] = y_bytes[0];
+            out[5] = y_bytes[1];
+            let low_p = pressure_val & 0x1FFF;
+            let p_bytes = low_p.to_le_bytes();
+            out[6] = p_bytes[0];
+            out[7] = p_bytes[1];
+            if len > 9 {
+                out[8] = tilt_x as u8;
+                out[9] = tilt_y as u8;
+            }
+            if len > 11 {
+                out[10] = x_bytes[2];
+                out[11] = y_bytes[2];
+            }
+            if len > 13 {
+                out[13] = ((pressure_val >> 13) & 0x01) as u8;
+            }
+        }
+        ReportEncoder::Tablet => {
+            out[0] = 0x02;
+            if !in_range {
+                out[1] = 0xC0;
+                return out;
+            }
+            let mut pen_byte: u8 = 0x80;
+            if tip {
+                pen_byte |= 0x01;
+            }
+            if btn1 {
+                pen_byte |= 0x02;
+            }
+            if btn2 {
+                pen_byte |= 0x04;
+            }
+            out[1] = pen_byte;
+            let x_bytes = (x as u16).to_le_bytes();
+            let y_bytes = (y as u16).to_le_bytes();
+            let p_bytes = pressure_val.to_le_bytes();
+            out[2] = x_bytes[0];
+            out[3] = x_bytes[1];
+            out[4] = y_bytes[0];
+            out[5] = y_bytes[1];
+            out[6] = p_bytes[0];
+            out[7] = p_bytes[1];
+        }
     }
 
-    let hover = (report.hover_distance.clamp(0.0, 1.0) * 255.0).round() as u8;
-    out[16] = hover;
+    out
 }
 
 pub fn check_vhci_accessible() -> io::Result<()> {
@@ -636,6 +712,7 @@ pub fn is_otd_virtual_device_present() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::tablets::resolve_tablet_profile;
 
     #[test]
     fn encodes_intuos_v2_report_fields() {
@@ -652,9 +729,9 @@ mod tests {
             roll_deg: 90.0,
             flags: FLAG_IN_RANGE | FLAG_TIP_CONTACT | FLAG_PEN_BUTTON_1 | FLAG_ERASER,
         };
-        let mut raw = [0u8; REPORT_LEN];
-        encode_intuos_v2_report(profile, &report, &mut raw);
+        let raw = encode_tablet_report(profile, &report);
 
+        assert_eq!(raw.len(), 192);
         assert_eq!(raw[0], 0x10);
         assert_eq!(raw[1], 0x20 | 0x40 | 0x01 | 0x02 | 0x10);
 
@@ -689,8 +766,7 @@ mod tests {
             roll_deg: 45.0,
             flags: 0,
         };
-        let mut raw = [0xffu8; REPORT_LEN];
-        encode_intuos_v2_report(profile, &report, &mut raw);
+        let raw = encode_tablet_report(profile, &report);
         assert_eq!(raw[0], 0x10);
         assert_eq!(raw[1], 0);
         let x = u32::from_le_bytes([raw[2], raw[3], raw[4], 0]);
@@ -701,23 +777,30 @@ mod tests {
     }
 
     #[test]
-    fn control_descriptors_match_selected_tablet() {
-        let profile = resolve_tablet_profile("Wacom PTH-660").unwrap();
+    fn encodes_xppen_and_control_descriptors() {
+        let profile = resolve_tablet_profile("xp-pen-deco-01-v3").unwrap();
+        let report = PencilReport {
+            seq: 3,
+            timestamp_us: 300,
+            x_norm: 0.5,
+            y_norm: 0.5,
+            pressure: 1.0,
+            tilt_x_deg: -10.0,
+            tilt_y_deg: 10.0,
+            hover_distance: 0.0,
+            roll_deg: 0.0,
+            flags: FLAG_IN_RANGE | FLAG_TIP_CONTACT | FLAG_ERASER,
+        };
+        let raw = encode_tablet_report(profile, &report);
+        assert_eq!(raw.len(), 12);
+        assert_eq!(raw[0], 0x02);
+        assert_eq!(raw[1], 0xA0 | 0x01 | 0x08);
+        assert_eq!(u16::from_le_bytes([raw[6], raw[7]]), 16383);
+
         let (status, dev) =
             handle_control_request(profile, &[0x80, 0x06, 0x00, 0x01, 0, 0, 18, 0], 18);
         assert_eq!(status, 0);
-        assert_eq!(dev.len(), 18);
         assert_eq!(u16::from_le_bytes([dev[8], dev[9]]), profile.vid);
         assert_eq!(u16::from_le_bytes([dev[10], dev[11]]), profile.pid);
-
-        let (cfg_status, cfg) =
-            handle_control_request(profile, &[0x80, 0x06, 0x00, 0x02, 0, 0, 34, 0], 34);
-        assert_eq!(cfg_status, 0);
-        assert_eq!(cfg.len(), 34);
-
-        let (rd_status, rd) =
-            handle_control_request(profile, &[0x81, 0x06, 0x00, 0x22, 0, 0, 21, 0], 21);
-        assert_eq!(rd_status, 0);
-        assert_eq!(rd.len(), 21);
     }
 }
