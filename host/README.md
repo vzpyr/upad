@@ -1,19 +1,19 @@
 # uPad Linux Host
 
-Rust host bridging Apple Pencil data from the iPadOS uPad app over `usbmuxd` into a virtual `/dev/uhid` tablet (`Wacom PTH-860`) recognized natively by OpenTabletDriver.
+Rust host bridging Apple Pencil data from the iPadOS uPad app over `usbmuxd` into a virtual USB `Wacom PTH-860` tablet via Linux `vhci_hcd` (USB/IP), recognized natively by OpenTabletDriver.
 
 ## Prerequisites
 
 1. Install and start `usbmuxd` so `/var/run/usbmuxd` is available.
-2. Install OpenTabletDriver (`otd-daemon`) and ensure your user is in the `input` group (or using `uaccess` desktop session).
-3. Load the `uhid` kernel module and install the udev rule so `/dev/uhid` and the virtual `hidraw` device are accessible without root:
+2. Install OpenTabletDriver (`otd-daemon`) and ensure your user is in the `input` group.
+3. Load the `vhci-hcd` kernel module and install the udev rule so `/sys/devices/platform/vhci_hcd.0/attach` and `detach` are accessible without root:
 
 ```bash
-echo uhid | sudo tee /etc/modules-load.d/uhid.conf
-sudo modprobe uhid
-sudo cp host/99-uhid.rules /etc/udev/rules.d/99-uhid.rules
+echo vhci-hcd | sudo tee /etc/modules-load.d/vhci-hcd.conf
+sudo modprobe vhci-hcd
+sudo cp host/99-vhci.rules /etc/udev/rules.d/99-vhci.rules
 sudo udevadm control --reload-rules
-sudo udevadm trigger --subsystem-match=misc --subsystem-match=hidraw
+sudo udevadm trigger --subsystem-match=platform --attr-match=driver=vhci_hcd
 ```
 
 ## Build and Run
@@ -30,4 +30,4 @@ cargo run --release
 - `--port 49200`: TCP port forwarded to the iPadOS app over `usbmuxd`.
 - `--usbmuxd-socket /var/run/usbmuxd`: Path to the `usbmuxd` Unix socket.
 - `--tcp 127.0.0.1:49200`: Connect over direct TCP instead of `usbmuxd` for local testing.
-- `--check`: Verify `/dev/uhid`, `usbmuxd`, and OpenTabletDriver virtual device status.
+- `--check`: Verify `vhci_hcd`, `usbmuxd`, `/dev/hidraw*`, and OpenTabletDriver virtual device status.

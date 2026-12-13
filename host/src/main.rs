@@ -1,5 +1,5 @@
 mod protocol;
-mod uhid;
+mod usbip;
 mod usbmuxd;
 
 use std::collections::HashMap;
@@ -19,8 +19,8 @@ use crate::protocol::{
     FLAG_IN_RANGE, FLAG_TIP_CONTACT, Frame, HostStatusPayload, PencilReport, PongPayload,
     read_frame, write_frame,
 };
-use crate::uhid::{
-    TABLET_NAME, VirtualTablet, check_uhid_accessible, find_hidraw_path,
+use crate::usbip::{
+    TABLET_NAME, VirtualTablet, check_vhci_accessible, find_hidraw_path,
     is_otd_virtual_device_present,
 };
 use crate::usbmuxd::{AttachedDevice, UsbmuxEvent, connect_device, next_event, open_listener};
@@ -74,11 +74,11 @@ impl HostState {
 fn run_check(usbmuxd_socket: &Path) -> i32 {
     let mut exit_code = 0;
 
-    match check_uhid_accessible() {
-        Ok(()) => println!("uhid: ok (/dev/uhid accessible)"),
+    match check_vhci_accessible() {
+        Ok(()) => println!("vhci_hcd: ok (/sys/devices/platform/vhci_hcd.0 accessible)"),
         Err(e) => {
-            println!("uhid: error ({e})");
-            println!("hint: install host/99-uhid.rules to /etc/udev/rules.d/ and reload udev");
+            println!("vhci_hcd: error ({e})");
+            println!("hint: load vhci-hcd and install host/99-vhci.rules to /etc/udev/rules.d/");
             exit_code = 1;
         }
     }
@@ -304,13 +304,20 @@ async fn main() {
     let tablet = match VirtualTablet::create() {
         Ok(tablet) => tablet,
         Err(e) => {
-            eprintln!("failed to open /dev/uhid: {e}");
+            eprintln!("failed to attach virtual USB tablet via vhci_hcd: {e}");
             eprintln!(
-                "install host/99-uhid.rules to /etc/udev/rules.d/99-uhid.rules or check permissions"
+                "load vhci-hcd and install host/99-vhci.rules to /etc/udev/rules.d/99-vhci.rules"
             );
             std::process::exit(1);
         }
     };
+
+    for _ in 0..10 {
+        if find_hidraw_path().is_some() {
+            break;
+        }
+        sleep(Duration::from_millis(50)).await;
+    }
 
     println!(
         "virtual tablet active: {TABLET_NAME} (hidraw: {})",
