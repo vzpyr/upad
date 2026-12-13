@@ -1,0 +1,32 @@
+name: iOS
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter build ipa --release --no-codesign
+      - name: Package unsigned ipa
+        run: |
+          mkdir -p build/ios/ipa/Payload
+          cp -R build/ios/archive/Runner.xcarchive/Products/Applications/Runner.app build/ios/ipa/Payload/
+          cd build/ios/ipa
+          zip -qry uPad.ipa Payload
+      - uses: actions/upload-artifact@v7
+        with:
+          name: upad-ios
+          path: |
+            build/ios/archive/Runner.xcarchive
+            build/ios/ipa/uPad.ipa
+          if-no-files-found: error
