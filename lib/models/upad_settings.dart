@@ -19,7 +19,8 @@ class UpadSettings {
     this.transmitTilt = true,
     this.transmitRoll = true,
     this.pressureCurve = PressureCurve.linear,
-    this.matchTabletAspectRatio = false,
+    this.fillDrawingArea = false,
+    this.showAreaOutline = true,
     this.showCursorReticle = true,
     this.keepScreenAwake = true,
   });
@@ -34,7 +35,8 @@ class UpadSettings {
   final bool transmitTilt;
   final bool transmitRoll;
   final PressureCurve pressureCurve;
-  final bool matchTabletAspectRatio;
+  final bool fillDrawingArea;
+  final bool showAreaOutline;
   final bool showCursorReticle;
   final bool keepScreenAwake;
 
@@ -64,7 +66,8 @@ class UpadSettings {
     bool? transmitTilt,
     bool? transmitRoll,
     PressureCurve? pressureCurve,
-    bool? matchTabletAspectRatio,
+    bool? fillDrawingArea,
+    bool? showAreaOutline,
     bool? showCursorReticle,
     bool? keepScreenAwake,
   }) {
@@ -79,8 +82,8 @@ class UpadSettings {
       transmitTilt: transmitTilt ?? this.transmitTilt,
       transmitRoll: transmitRoll ?? this.transmitRoll,
       pressureCurve: pressureCurve ?? this.pressureCurve,
-      matchTabletAspectRatio:
-          matchTabletAspectRatio ?? this.matchTabletAspectRatio,
+      fillDrawingArea: fillDrawingArea ?? this.fillDrawingArea,
+      showAreaOutline: showAreaOutline ?? this.showAreaOutline,
       showCursorReticle: showCursorReticle ?? this.showCursorReticle,
       keepScreenAwake: keepScreenAwake ?? this.keepScreenAwake,
     );
@@ -115,7 +118,8 @@ class UpadSettings {
             0,
             PressureCurve.values.length - 1,
           )],
-      matchTabletAspectRatio: prefs.getBool(_keyAspect) ?? false,
+      fillDrawingArea: prefs.getBool(_keyFillArea) ?? false,
+      showAreaOutline: prefs.getBool(_keyAreaOutline) ?? true,
       showCursorReticle: prefs.getBool(_keyReticle) ?? true,
       keepScreenAwake: prefs.getBool(_keyKeepAwake) ?? true,
     );
@@ -133,7 +137,8 @@ class UpadSettings {
     await prefs.setBool(_keyTilt, transmitTilt);
     await prefs.setBool(_keyRoll, transmitRoll);
     await prefs.setInt(_keyPressureCurve, pressureCurve.index);
-    await prefs.setBool(_keyAspect, matchTabletAspectRatio);
+    await prefs.setBool(_keyFillArea, fillDrawingArea);
+    await prefs.setBool(_keyAreaOutline, showAreaOutline);
     await prefs.setBool(_keyReticle, showCursorReticle);
     await prefs.setBool(_keyKeepAwake, keepScreenAwake);
   }
@@ -148,7 +153,8 @@ class UpadSettings {
   static const _keyTilt = 'upad_tilt';
   static const _keyRoll = 'upad_roll';
   static const _keyPressureCurve = 'upad_pressure_curve';
-  static const _keyAspect = 'upad_aspect';
+  static const _keyFillArea = 'upad_fill_area';
+  static const _keyAreaOutline = 'upad_area_outline';
   static const _keyReticle = 'upad_reticle';
   static const _keyKeepAwake = 'upad_keep_awake';
 }

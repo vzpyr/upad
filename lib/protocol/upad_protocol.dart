@@ -130,6 +130,7 @@ class HostStatusData {
   const HostStatusData({
     required this.uhidActive,
     required this.otdDetected,
+    required this.activeAspectRatio,
     required this.packetsForwarded,
     required this.hidrawPath,
     required this.tabletName,
@@ -137,6 +138,7 @@ class HostStatusData {
 
   final bool uhidActive;
   final bool otdDetected;
+  final double activeAspectRatio;
   final int packetsForwarded;
   final String hidrawPath;
   final String tabletName;
@@ -225,19 +227,20 @@ class FrameDecoder {
           ),
         );
       case UpadProtocol.kindHostStatus:
-        if (payload.length < 12) {
+        if (payload.length < 16) {
           return null;
         }
         final uhidActive = view.getUint8(0) != 0;
         final otdDetected = view.getUint8(1) != 0;
-        final packetsForwarded = view.getUint64(2, Endian.little);
-        final hidrawLen = view.getUint8(10);
-        final offset = 11 + hidrawLen;
+        final activeAspectRatio = view.getFloat32(2, Endian.little);
+        final packetsForwarded = view.getUint64(6, Endian.little);
+        final hidrawLen = view.getUint8(14);
+        final offset = 15 + hidrawLen;
         if (payload.length <= offset) {
           return null;
         }
         final hidrawPath = utf8.decode(
-          payload.sublist(11, offset),
+          payload.sublist(15, offset),
           allowMalformed: true,
         );
         final tabletLen = view.getUint8(offset);
@@ -252,6 +255,7 @@ class FrameDecoder {
           HostStatusData(
             uhidActive: uhidActive,
             otdDetected: otdDetected,
+            activeAspectRatio: activeAspectRatio,
             packetsForwarded: packetsForwarded,
             hidrawPath: hidrawPath,
             tabletName: tabletName,

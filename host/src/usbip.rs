@@ -33,39 +33,77 @@ const VIRTUAL_DEVID: u32 = (1 << 16) | 1;
 const ECONNRESET_NEG: i32 = -104;
 const EPIPE_NEG: i32 = -32;
 
-pub const WACOM_VID: u16 = 0x056a;
-pub const PTH_860_PID: u16 = 0x0358;
-pub const TABLET_NAME: &str = "Wacom PTH-860";
-
-const MAX_X: f32 = 62200.0;
-const MAX_Y: f32 = 43200.0;
-const MAX_PRESSURE: f32 = 8191.0;
 const REPORT_LEN: usize = 192;
+
+#[derive(Debug, Clone, Copy)]
+pub struct TabletProfile {
+    pub id: &'static str,
+    pub otd_name: &'static str,
+    pub product_name: &'static str,
+    pub vid: u16,
+    pub pid: u16,
+    pub width_mm: f32,
+    pub height_mm: f32,
+    pub max_x: f32,
+    pub max_y: f32,
+    pub max_pressure: f32,
+    pub supports_rotation: bool,
+}
+
+pub const TABLET_PROFILES: &[TabletProfile] = &[
+    TabletProfile {
+        id: "pth-860",
+        otd_name: "Wacom PTH-860",
+        product_name: "Wacom Intuos Pro L",
+        vid: 0x056a,
+        pid: 0x0358,
+        width_mm: 311.0,
+        height_mm: 216.0,
+        max_x: 62200.0,
+        max_y: 43200.0,
+        max_pressure: 8191.0,
+        supports_rotation: true,
+    },
+    TabletProfile {
+        id: "pth-660",
+        otd_name: "Wacom PTH-660",
+        product_name: "Wacom Intuos Pro M",
+        vid: 0x056a,
+        pid: 0x0357,
+        width_mm: 224.0,
+        height_mm: 148.0,
+        max_x: 44800.0,
+        max_y: 29600.0,
+        max_pressure: 8191.0,
+        supports_rotation: true,
+    },
+    TabletProfile {
+        id: "ctl-4100",
+        otd_name: "Wacom CTL-4100",
+        product_name: "Wacom Intuos S",
+        vid: 0x056a,
+        pid: 0x0374,
+        width_mm: 152.0,
+        height_mm: 95.0,
+        max_x: 15200.0,
+        max_y: 9500.0,
+        max_pressure: 4095.0,
+        supports_rotation: false,
+    },
+];
+
+pub fn resolve_tablet_profile(query: &str) -> Option<&'static TabletProfile> {
+    let normalized = query.trim().to_ascii_lowercase();
+    TABLET_PROFILES.iter().find(|p| {
+        p.id == normalized
+            || p.otd_name.to_ascii_lowercase() == normalized
+            || p.product_name.to_ascii_lowercase() == normalized
+    })
+}
 
 const HID_REPORT_DESCRIPTOR: [u8; 21] = [
     0x06, 0x00, 0xFF, 0x09, 0x01, 0xA1, 0x01, 0x85, 0x10, 0x15, 0x00, 0x26, 0xFF, 0x00, 0x75, 0x08,
     0x95, 0xBF, 0x81, 0x02, 0xC0,
-];
-
-const DEVICE_DESCRIPTOR: [u8; 18] = [
-    18,
-    0x01,
-    0x00,
-    0x02,
-    0x00,
-    0x00,
-    0x00,
-    64,
-    (WACOM_VID & 0xFF) as u8,
-    (WACOM_VID >> 8) as u8,
-    (PTH_860_PID & 0xFF) as u8,
-    (PTH_860_PID >> 8) as u8,
-    0x00,
-    0x01,
-    1,
-    2,
-    3,
-    1,
 ];
 
 const CONFIG_DESCRIPTOR: [u8; 34] = [
@@ -104,6 +142,29 @@ const CONFIG_DESCRIPTOR: [u8; 34] = [
     0x00,
     1,
 ];
+
+fn device_descriptor(profile: &TabletProfile) -> [u8; 18] {
+    [
+        18,
+        0x01,
+        0x00,
+        0x02,
+        0x00,
+        0x00,
+        0x00,
+        64,
+        (profile.vid & 0xFF) as u8,
+        (profile.vid >> 8) as u8,
+        (profile.pid & 0xFF) as u8,
+        (profile.pid >> 8) as u8,
+        0x00,
+        0x01,
+        1,
+        2,
+        3,
+        1,
+    ]
+}
 
 fn encode_string_descriptor(text: &str) -> Vec<u8> {
     let utf16: Vec<u16> = text.encode_utf16().collect();
@@ -204,7 +265,11 @@ fn encode_ret_unlink(seqnum: u32, status: i32) -> [u8; USBIP_HEADER_LEN] {
     pkt
 }
 
-fn handle_control_request(setup: &[u8; 8], max_len: usize) -> (i32, Vec<u8>) {
+fn handle_control_request(
+    profile: &TabletProfile,
+    setup: &[u8; 8],
+    max_len: usize,
+) -> (i32, Vec<u8>) {
     let bm_request_type = setup[0];
     let b_request = setup[1];
     let w_value = u16::from_le_bytes([setup[2], setup[3]]);
@@ -214,12 +279,12 @@ fn handle_control_request(setup: &[u8; 8], max_len: usize) -> (i32, Vec<u8>) {
             let desc_type = (w_value >> 8) as u8;
             let desc_index = (w_value & 0xFF) as u8;
             let full: Option<Vec<u8>> = match desc_type {
-                0x01 => Some(DEVICE_DESCRIPTOR.to_vec()),
+                0x01 => Some(device_descriptor(profile).to_vec()),
                 0x02 => Some(CONFIG_DESCRIPTOR.to_vec()),
                 0x03 => match desc_index {
                     0 => Some(vec![4, 0x03, 0x09, 0x04]),
                     1 => Some(encode_string_descriptor("Wacom")),
-                    2 => Some(encode_string_descriptor("Wacom Intuos Pro L")),
+                    2 => Some(encode_string_descriptor(profile.product_name)),
                     3 => Some(encode_string_descriptor("uPad-0001")),
                     _ => None,
                 },
@@ -265,6 +330,7 @@ fn handle_control_request(setup: &[u8; 8], max_len: usize) -> (i32, Vec<u8>) {
 
 pub struct VirtualTablet {
     port: u32,
+    profile: &'static TabletProfile,
     last_x_norm: f32,
     last_y_norm: f32,
     report_tx: UnboundedSender<[u8; REPORT_LEN]>,
@@ -272,7 +338,7 @@ pub struct VirtualTablet {
 }
 
 impl VirtualTablet {
-    pub fn create() -> io::Result<Self> {
+    pub fn create(profile: &'static TabletProfile) -> io::Result<Self> {
         check_vhci_accessible()?;
         let port = find_free_vhci_port()?;
 
@@ -297,15 +363,20 @@ impl VirtualTablet {
         drop(client_stream);
 
         let (report_tx, report_rx) = mpsc::unbounded_channel::<[u8; REPORT_LEN]>();
-        let worker_handle = tokio::spawn(run_usbip_worker(tokio_stream, report_rx));
+        let worker_handle = tokio::spawn(run_usbip_worker(profile, tokio_stream, report_rx));
 
         Ok(Self {
             port,
+            profile,
             last_x_norm: 0.5,
             last_y_norm: 0.5,
             report_tx,
             worker_handle,
         })
+    }
+
+    pub fn profile(&self) -> &'static TabletProfile {
+        self.profile
     }
 
     pub fn send_pencil_report(&mut self, report: &PencilReport) -> io::Result<()> {
@@ -314,7 +385,7 @@ impl VirtualTablet {
             self.last_y_norm = report.y_norm.clamp(0.0, 1.0);
         }
         let mut raw = [0u8; REPORT_LEN];
-        encode_intuos_v2_report(report, &mut raw);
+        encode_intuos_v2_report(self.profile, report, &mut raw);
         let _ = self.report_tx.send(raw);
         Ok(())
     }
@@ -348,6 +419,7 @@ impl Drop for VirtualTablet {
 }
 
 async fn run_usbip_worker(
+    profile: &'static TabletProfile,
     mut stream: TokioTcpStream,
     mut report_rx: UnboundedReceiver<[u8; REPORT_LEN]>,
 ) {
@@ -392,7 +464,8 @@ async fn run_usbip_worker(
 
                         if cmd.ep == 0 {
                             let max_len = cmd.transfer_buffer_length.max(0) as usize;
-                            let (status, payload) = handle_control_request(&cmd.setup, max_len);
+                            let (status, payload) =
+                                handle_control_request(profile, &cmd.setup, max_len);
                             let pkt = encode_ret_submit(cmd.seqnum, status, &payload);
                             if stream.write_all(&pkt).await.is_err() {
                                 return;
@@ -440,14 +513,18 @@ async fn run_usbip_worker(
     }
 }
 
-pub fn encode_intuos_v2_report(report: &PencilReport, out: &mut [u8; REPORT_LEN]) {
+pub fn encode_intuos_v2_report(
+    profile: &TabletProfile,
+    report: &PencilReport,
+    out: &mut [u8; REPORT_LEN],
+) {
     out.fill(0);
     out[0] = 0x10;
 
     let x_clamped = report.x_norm.clamp(0.0, 1.0);
     let y_clamped = report.y_norm.clamp(0.0, 1.0);
-    let x = (x_clamped * MAX_X).round() as u32;
-    let y = (y_clamped * MAX_Y).round() as u32;
+    let x = (x_clamped * profile.max_x).round() as u32;
+    let y = (y_clamped * profile.max_y).round() as u32;
 
     let x_bytes = x.to_le_bytes();
     out[2] = x_bytes[0];
@@ -485,7 +562,7 @@ pub fn encode_intuos_v2_report(report: &PencilReport, out: &mut [u8; REPORT_LEN]
     out[1] = pen_byte;
 
     let pressure_val = if tip {
-        (report.pressure.clamp(0.0, 1.0) * MAX_PRESSURE).round() as u16
+        (report.pressure.clamp(0.0, 1.0) * profile.max_pressure).round() as u16
     } else {
         0
     };
@@ -498,12 +575,14 @@ pub fn encode_intuos_v2_report(report: &PencilReport, out: &mut [u8; REPORT_LEN]
     out[10] = tilt_x as u8;
     out[11] = tilt_y as u8;
 
-    let rot = ((report.roll_deg / 180.0) * 900.0)
-        .round()
-        .clamp(-899.0, 900.0) as i16;
-    let r_bytes = rot.to_le_bytes();
-    out[12] = r_bytes[0];
-    out[13] = r_bytes[1];
+    if profile.supports_rotation {
+        let rot = ((report.roll_deg / 180.0) * 900.0)
+            .round()
+            .clamp(-899.0, 900.0) as i16;
+        let r_bytes = rot.to_le_bytes();
+        out[12] = r_bytes[0];
+        out[13] = r_bytes[1];
+    }
 
     let hover = (report.hover_distance.clamp(0.0, 1.0) * 255.0).round() as u8;
     out[16] = hover;
@@ -521,13 +600,14 @@ pub fn check_vhci_accessible() -> io::Result<()> {
     Ok(())
 }
 
-pub fn find_hidraw_path() -> Option<String> {
+pub fn find_hidraw_path(profile: &TabletProfile) -> Option<String> {
     let entries = read_dir("/sys/class/hidraw").ok()?;
+    let pattern = format!("0003:{:08X}:{:08X}", profile.vid, profile.pid);
     for entry in entries.flatten() {
         let name = entry.file_name();
         let uevent_path = entry.path().join("device/uevent");
         if let Ok(uevent) = read_to_string(uevent_path)
-            && uevent.contains("0003:0000056A:00000358")
+            && uevent.contains(&pattern)
         {
             let dev_path = format!("/dev/{}", name.to_string_lossy());
             if Path::new(&dev_path).exists() {
@@ -559,6 +639,7 @@ mod tests {
 
     #[test]
     fn encodes_intuos_v2_report_fields() {
+        let profile = resolve_tablet_profile("pth-860").unwrap();
         let report = PencilReport {
             seq: 1,
             timestamp_us: 100,
@@ -572,7 +653,7 @@ mod tests {
             flags: FLAG_IN_RANGE | FLAG_TIP_CONTACT | FLAG_PEN_BUTTON_1 | FLAG_ERASER,
         };
         let mut raw = [0u8; REPORT_LEN];
-        encode_intuos_v2_report(&report, &mut raw);
+        encode_intuos_v2_report(profile, &report, &mut raw);
 
         assert_eq!(raw[0], 0x10);
         assert_eq!(raw[1], 0x20 | 0x40 | 0x01 | 0x02 | 0x10);
@@ -595,6 +676,7 @@ mod tests {
 
     #[test]
     fn encodes_proximity_leave_preserves_position() {
+        let profile = resolve_tablet_profile("pth-860").unwrap();
         let report = PencilReport {
             seq: 2,
             timestamp_us: 200,
@@ -608,7 +690,7 @@ mod tests {
             flags: 0,
         };
         let mut raw = [0xffu8; REPORT_LEN];
-        encode_intuos_v2_report(&report, &mut raw);
+        encode_intuos_v2_report(profile, &report, &mut raw);
         assert_eq!(raw[0], 0x10);
         assert_eq!(raw[1], 0);
         let x = u32::from_le_bytes([raw[2], raw[3], raw[4], 0]);
@@ -619,18 +701,22 @@ mod tests {
     }
 
     #[test]
-    fn control_descriptors_match_wacom_pth860() {
-        let (status, dev) = handle_control_request(&[0x80, 0x06, 0x00, 0x01, 0, 0, 18, 0], 18);
+    fn control_descriptors_match_selected_tablet() {
+        let profile = resolve_tablet_profile("Wacom PTH-660").unwrap();
+        let (status, dev) =
+            handle_control_request(profile, &[0x80, 0x06, 0x00, 0x01, 0, 0, 18, 0], 18);
         assert_eq!(status, 0);
         assert_eq!(dev.len(), 18);
-        assert_eq!(u16::from_le_bytes([dev[8], dev[9]]), WACOM_VID);
-        assert_eq!(u16::from_le_bytes([dev[10], dev[11]]), PTH_860_PID);
+        assert_eq!(u16::from_le_bytes([dev[8], dev[9]]), profile.vid);
+        assert_eq!(u16::from_le_bytes([dev[10], dev[11]]), profile.pid);
 
-        let (cfg_status, cfg) = handle_control_request(&[0x80, 0x06, 0x00, 0x02, 0, 0, 34, 0], 34);
+        let (cfg_status, cfg) =
+            handle_control_request(profile, &[0x80, 0x06, 0x00, 0x02, 0, 0, 34, 0], 34);
         assert_eq!(cfg_status, 0);
         assert_eq!(cfg.len(), 34);
 
-        let (rd_status, rd) = handle_control_request(&[0x81, 0x06, 0x00, 0x22, 0, 0, 21, 0], 21);
+        let (rd_status, rd) =
+            handle_control_request(profile, &[0x81, 0x06, 0x00, 0x22, 0, 0, 21, 0], 21);
         assert_eq!(rd_status, 0);
         assert_eq!(rd.len(), 21);
     }

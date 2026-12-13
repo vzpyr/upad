@@ -45,8 +45,6 @@ class DrawingArea extends StatefulWidget {
 }
 
 class _DrawingAreaState extends State<DrawingArea> {
-  static const double _tabletAspectRatio = 311.0 / 216.0;
-
   StreamSubscription<NativePencilEvent>? _nativeSub;
   Timer? _doubleTapPulseTimer;
   bool _doubleTapEraser = false;
@@ -176,19 +174,28 @@ class _DrawingAreaState extends State<DrawingArea> {
         event.kind == PointerDeviceKind.invertedStylus;
   }
 
-  Rect _activeRectFor(Size size) {
-    if (!widget.settings.matchTabletAspectRatio ||
+  double? _syncedAspectRatio() {
+    final ratio = widget.server.hostStatus?.activeAspectRatio;
+    if (ratio == null || !ratio.isFinite || ratio <= 0) {
+      return null;
+    }
+    return ratio;
+  }
+
+  Rect _activeRectFor(Size size, double? syncedAspect) {
+    if (widget.settings.fillDrawingArea ||
+        syncedAspect == null ||
         size.width <= 0 ||
         size.height <= 0) {
       return Offset.zero & size;
     }
     final viewAspect = size.width / size.height;
-    if (viewAspect > _tabletAspectRatio) {
-      final width = size.height * _tabletAspectRatio;
+    if (viewAspect > syncedAspect) {
+      final width = size.height * syncedAspect;
       final left = (size.width - width) / 2.0;
       return Rect.fromLTWH(left, 0, width, size.height);
     }
-    final height = size.width / _tabletAspectRatio;
+    final height = size.width / syncedAspect;
     final top = (size.height - height) / 2.0;
     return Rect.fromLTWH(0, top, size.width, height);
   }
@@ -202,7 +209,7 @@ class _DrawingAreaState extends State<DrawingArea> {
       return;
     }
 
-    final activeRect = _activeRectFor(_lastCanvasSize);
+    final activeRect = _activeRectFor(_lastCanvasSize, _syncedAspectRatio());
     if (activeRect.width <= 0 || activeRect.height <= 0) {
       if (isLeave) {
         _sendProximityLeave();
@@ -339,50 +346,56 @@ class _DrawingAreaState extends State<DrawingArea> {
 
     return Card(
       clipBehavior: Clip.antiAlias,
-      child: LayoutBuilder(
-        builder: (context, constraints) {
-          final size = Size(constraints.maxWidth, constraints.maxHeight);
-          _lastCanvasSize = size;
-          final activeRect = _activeRectFor(size);
-          if (size.height > 0) {
-            widget.server.updateDeviceMetadata(
-              deviceName: 'iPad',
-              aspectRatio: activeRect.width / activeRect.height,
-            );
-          }
+      child: AnimatedBuilder(
+        animation: widget.server,
+        builder: (context, _) {
+          final syncedAspect = _syncedAspectRatio();
+          return LayoutBuilder(
+            builder: (context, constraints) {
+              final size = Size(constraints.maxWidth, constraints.maxHeight);
+              _lastCanvasSize = size;
+              final activeRect = _activeRectFor(size, syncedAspect);
+              if (size.height > 0) {
+                widget.server.updateDeviceMetadata(
+                  deviceName: 'iPad',
+                  aspectRatio: activeRect.width / activeRect.height,
+                );
+              }
 
-          return Listener(
-            behavior: HitTestBehavior.opaque,
-            onPointerHover: (e) {
-              _hasHoverInput = true;
-              _handlePointer(e, isContact: false, isLeave: false);
-            },
-            onPointerDown: (e) =>
-                _handlePointer(e, isContact: true, isLeave: false),
-            onPointerMove: (e) =>
-                _handlePointer(e, isContact: true, isLeave: false),
-            onPointerUp: (e) {
-              _handlePointer(e, isContact: false, isLeave: !_hasHoverInput);
-            },
-            onPointerCancel: (e) =>
-                _handlePointer(e, isContact: false, isLeave: true),
-            child: MouseRegion(
-              onExit: (e) {
-                if (_isStylus(e)) {
-                  _sendProximityLeave();
-                }
-              },
-              child: CustomPaint(
-                painter: _CanvasPainter(
-                  colorScheme: colorScheme,
-                  liveState: widget.liveState,
-                  activeRect: activeRect,
-                  showAspectFrame: widget.settings.matchTabletAspectRatio,
-                  showReticle: widget.settings.showCursorReticle,
+              return Listener(
+                behavior: HitTestBehavior.opaque,
+                onPointerHover: (e) {
+                  _hasHoverInput = true;
+                  _handlePointer(e, isContact: false, isLeave: false);
+                },
+                onPointerDown: (e) =>
+                    _handlePointer(e, isContact: true, isLeave: false),
+                onPointerMove: (e) =>
+                    _handlePointer(e, isContact: true, isLeave: false),
+                onPointerUp: (e) {
+                  _handlePointer(e, isContact: false, isLeave: !_hasHoverInput);
+                },
+                onPointerCancel: (e) =>
+                    _handlePointer(e, isContact: false, isLeave: true),
+                child: MouseRegion(
+                  onExit: (e) {
+                    if (_isStylus(e)) {
+                      _sendProximityLeave();
+                    }
+                  },
+                  child: CustomPaint(
+                    painter: _CanvasPainter(
+                      colorScheme: colorScheme,
+                      liveState: widget.liveState,
+                      activeRect: activeRect,
+                      showAreaOutline: widget.settings.showAreaOutline,
+                      showReticle: widget.settings.showCursorReticle,
+                    ),
+                    child: const SizedBox.expand(),
+                  ),
                 ),
-                child: const SizedBox.expand(),
-              ),
-            ),
+              );
+            },
           );
         },
       ),
@@ -395,14 +408,14 @@ class _CanvasPainter extends CustomPainter {
     required this.colorScheme,
     required this.liveState,
     required this.activeRect,
-    required this.showAspectFrame,
+    required this.showAreaOutline,
     required this.showReticle,
   }) : super(repaint: liveState);
 
   final ColorScheme colorScheme;
   final PencilLiveState liveState;
   final Rect activeRect;
-  final bool showAspectFrame;
+  final bool showAreaOutline;
   final bool showReticle;
 
   @override
@@ -410,7 +423,7 @@ class _CanvasPainter extends CustomPainter {
     final bgPaint = Paint()..color = colorScheme.surfaceContainerLowest;
     canvas.drawRect(Offset.zero & size, bgPaint);
 
-    if (showAspectFrame && activeRect != (Offset.zero & size)) {
+    if (showAreaOutline && activeRect != (Offset.zero & size)) {
       final activeBg = Paint()..color = colorScheme.surface;
       canvas.drawRect(activeRect, activeBg);
       final framePaint = Paint()
@@ -462,7 +475,7 @@ class _CanvasPainter extends CustomPainter {
   bool shouldRepaint(_CanvasPainter oldDelegate) {
     return oldDelegate.colorScheme != colorScheme ||
         oldDelegate.activeRect != activeRect ||
-        oldDelegate.showAspectFrame != showAspectFrame ||
+        oldDelegate.showAreaOutline != showAreaOutline ||
         oldDelegate.showReticle != showReticle ||
         oldDelegate.liveState != liveState;
   }

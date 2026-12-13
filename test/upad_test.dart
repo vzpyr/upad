@@ -50,17 +50,18 @@ void main() {
 
     final hidraw = utf8.encode('/dev/hidraw2');
     final tablet = utf8.encode('Wacom PTH-860');
-    final statusPayload = Uint8List(12 + hidraw.length + tablet.length);
+    final statusPayload = Uint8List(16 + hidraw.length + tablet.length);
     final statusView = ByteData.sublistView(statusPayload);
     statusView.setUint8(0, 1);
     statusView.setUint8(1, 1);
-    statusView.setUint64(2, 1234, Endian.little);
-    statusView.setUint8(10, hidraw.length);
-    statusPayload.setRange(11, 11 + hidraw.length, hidraw);
-    statusView.setUint8(11 + hidraw.length, tablet.length);
+    statusView.setFloat32(2, 2.388889, Endian.little);
+    statusView.setUint64(6, 1234, Endian.little);
+    statusView.setUint8(14, hidraw.length);
+    statusPayload.setRange(15, 15 + hidraw.length, hidraw);
+    statusView.setUint8(15 + hidraw.length, tablet.length);
     statusPayload.setRange(
-      12 + hidraw.length,
-      12 + hidraw.length + tablet.length,
+      16 + hidraw.length,
+      16 + hidraw.length + tablet.length,
       tablet,
     );
     final statusFrame = UpadProtocol.encodeFrame(
@@ -82,6 +83,7 @@ void main() {
     expect(pong.uhidActive, isTrue);
 
     final status = (secondHalf[1] as HostStatusFrame).data;
+    expect(status.activeAspectRatio, closeTo(2.388889, 1e-5));
     expect(status.packetsForwarded, 1234);
     expect(status.hidrawPath, '/dev/hidraw2');
     expect(status.tabletName, 'Wacom PTH-860');
@@ -145,6 +147,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Settings'), findsOneWidget);
     expect(find.text('Fullscreen'), findsOneWidget);
+    expect(find.text('Fill drawing area'), findsOneWidget);
+    expect(find.text('Show active area outline'), findsOneWidget);
+    expect(find.text('Match tablet aspect ratio'), findsNothing);
     expect(find.text('Double-tap action'), findsOneWidget);
     expect(find.text('Squeeze action'), findsOneWidget);
 

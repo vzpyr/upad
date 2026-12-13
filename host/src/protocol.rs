@@ -48,10 +48,11 @@ pub struct PongPayload {
     pub uhid_active: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct HostStatusPayload {
     pub uhid_active: bool,
     pub otd_detected: bool,
+    pub active_aspect_ratio: f32,
     pub packets_forwarded: u64,
     pub hidraw_path: String,
     pub tablet_name: String,
@@ -113,6 +114,7 @@ impl Frame {
             Frame::HostStatus(status) => {
                 payload.push(u8::from(status.uhid_active));
                 payload.push(u8::from(status.otd_detected));
+                payload.extend_from_slice(&status.active_aspect_ratio.to_le_bytes());
                 payload.extend_from_slice(&status.packets_forwarded.to_le_bytes());
                 let hidraw_bytes = status.hidraw_path.as_bytes();
                 let hidraw_len = hidraw_bytes.len().min(255);
@@ -229,7 +231,7 @@ impl Frame {
                 Ok(Frame::TestPulse { mode: payload[0] })
             }
             0x06 => {
-                if payload.len() < 12 {
+                if payload.len() < 16 {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         "short host status payload",
@@ -237,16 +239,18 @@ impl Frame {
                 }
                 let uhid_active = payload[0] != 0;
                 let otd_detected = payload[1] != 0;
-                let packets_forwarded = u64::from_le_bytes(payload[2..10].try_into().unwrap());
-                let hidraw_len = payload[10] as usize;
-                let offset = 11 + hidraw_len;
+                let active_aspect_ratio =
+                    f32::from_le_bytes([payload[2], payload[3], payload[4], payload[5]]);
+                let packets_forwarded = u64::from_le_bytes(payload[6..14].try_into().unwrap());
+                let hidraw_len = payload[14] as usize;
+                let offset = 15 + hidraw_len;
                 if payload.len() <= offset {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
                         "truncated host status hidraw path",
                     ));
                 }
-                let hidraw_path = String::from_utf8_lossy(&payload[11..offset]).into_owned();
+                let hidraw_path = String::from_utf8_lossy(&payload[15..offset]).into_owned();
                 let tablet_len = payload[offset] as usize;
                 if payload.len() < offset + 1 + tablet_len {
                     return Err(io::Error::new(
@@ -260,6 +264,7 @@ impl Frame {
                 Ok(Frame::HostStatus(HostStatusPayload {
                     uhid_active,
                     otd_detected,
+                    active_aspect_ratio,
                     packets_forwarded,
                     hidraw_path,
                     tablet_name,
@@ -341,6 +346,7 @@ mod tests {
         let status = HostStatusPayload {
             uhid_active: true,
             otd_detected: true,
+            active_aspect_ratio: 2.388889,
             packets_forwarded: 9001,
             hidraw_path: "/dev/hidraw3".to_string(),
             tablet_name: "Wacom PTH-860".to_string(),

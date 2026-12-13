@@ -1,1 +1,0 @@
-SUBSYSTEM=="platform", KERNEL=="vhci_hcd.0", RUN+="/bin/chgrp input /sys%p/attach /sys%p/detach /sys%p/status", RUN+="/bin/chmod 0660 /sys%p/attach /sys%p/detach"

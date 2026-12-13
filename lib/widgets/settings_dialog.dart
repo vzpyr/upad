@@ -237,10 +237,23 @@ class _SettingsDialogState extends State<SettingsDialog> {
             const SizedBox(height: AppSpacing.lg),
             Text('Drawing area', style: textTheme.titleSmall),
             SwitchListTile(
-              title: const Text('Match tablet aspect ratio'),
-              value: _settings.matchTabletAspectRatio,
+              title: const Text('Fill drawing area'),
+              subtitle: const Text(
+                'Stretch active input across the entire drawing surface',
+              ),
+              value: _settings.fillDrawingArea,
               onChanged: (value) {
-                _update(_settings.copyWith(matchTabletAspectRatio: value));
+                _update(_settings.copyWith(fillDrawingArea: value));
+              },
+            ),
+            SwitchListTile(
+              title: const Text('Show active area outline'),
+              subtitle: const Text(
+                'Draw a frame around the synced OpenTabletDriver area',
+              ),
+              value: _settings.showAreaOutline,
+              onChanged: (value) {
+                _update(_settings.copyWith(showAreaOutline: value));
               },
             ),
             SwitchListTile(

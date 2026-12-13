@@ -43,6 +43,9 @@ class ConnectionDialog extends StatelessWidget {
             : 'Virtual tablet inactive';
 
         final hidrawText = hostStatus?.hidrawPath ?? 'Pending';
+        final areaText = hostStatus == null
+            ? 'Pending'
+            : '${hostStatus.activeAspectRatio.toStringAsFixed(2)}:1 (synced)';
         final rttText = server.lastRttMs != null
             ? '${server.lastRttMs} ms'
             : 'Unavailable';
@@ -79,6 +82,11 @@ class ConnectionDialog extends StatelessWidget {
                   leading: const Icon(Icons.usb_outlined),
                   title: const Text('HID device'),
                   subtitle: Text(hidrawText),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.aspect_ratio_outlined),
+                  title: const Text('Active area'),
+                  subtitle: Text(areaText),
                 ),
                 ListTile(
                   leading: const Icon(Icons.speed_outlined),
