@@ -78,7 +78,7 @@ fn run_check(usbmuxd_socket: &Path) -> i32 {
         Ok(()) => println!("uhid: ok (/dev/uhid accessible)"),
         Err(e) => {
             println!("uhid: error ({e})");
-            println!("hint: install host/99-upad.rules to /etc/udev/rules.d/ and reload udev");
+            println!("hint: install host/99-uhid.rules to /etc/udev/rules.d/ and reload udev");
             exit_code = 1;
         }
     }
@@ -306,7 +306,7 @@ async fn main() {
         Err(e) => {
             eprintln!("failed to open /dev/uhid: {e}");
             eprintln!(
-                "install host/99-upad.rules to /etc/udev/rules.d/99-upad.rules or check permissions"
+                "install host/99-uhid.rules to /etc/udev/rules.d/99-uhid.rules or check permissions"
             );
             std::process::exit(1);
         }

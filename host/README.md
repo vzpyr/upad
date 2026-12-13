@@ -9,7 +9,7 @@ Rust host bridging Apple Pencil data from the iPadOS uPad app over `usbmuxd` int
 3. Install the udev rule so `/dev/uhid` and the virtual `hidraw` device are accessible without root:
 
 ```bash
-sudo cp host/99-upad.rules /etc/udev/rules.d/99-upad.rules
+sudo cp host/99-uhid.rules /etc/udev/rules.d/99-uhid.rules
 sudo udevadm control --reload-rules
 sudo udevadm trigger --subsystem-match=misc --subsystem-match=hidraw
 ```
