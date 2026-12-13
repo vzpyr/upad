@@ -57,6 +57,7 @@ class _DrawingAreaState extends State<DrawingArea> {
   bool _squeezeBtn2 = false;
   double _nativeRollDeg = 0.0;
   double _nativeHoverZ = 0.0;
+  bool _hasHoverInput = false;
   Size _lastCanvasSize = Size.zero;
 
   @override
@@ -88,6 +89,9 @@ class _DrawingAreaState extends State<DrawingArea> {
       case PencilPoseEvent(:final rollDeg, :final zOffset, :final inRange):
         _nativeRollDeg = _normalizeRoll(rollDeg);
         _nativeHoverZ = zOffset.clamp(0.0, 1.0);
+        if (inRange) {
+          _hasHoverInput = true;
+        }
         widget.liveState.rollDeg = _nativeRollDeg;
         if (!inRange &&
             !widget.liveState.tipContact &&
@@ -197,13 +201,12 @@ class _DrawingAreaState extends State<DrawingArea> {
     if (!_isStylus(event)) {
       return;
     }
-    if (isLeave) {
-      _sendProximityLeave();
-      return;
-    }
 
     final activeRect = _activeRectFor(_lastCanvasSize);
     if (activeRect.width <= 0 || activeRect.height <= 0) {
+      if (isLeave) {
+        _sendProximityLeave();
+      }
       return;
     }
 
@@ -217,6 +220,14 @@ class _DrawingAreaState extends State<DrawingArea> {
           0.0,
           1.0,
         );
+
+    if (isLeave) {
+      widget.liveState
+        ..xNorm = xNorm
+        ..yNorm = yNorm;
+      _sendProximityLeave();
+      return;
+    }
 
     final double rawPressure;
     if (isContact) {
@@ -342,14 +353,17 @@ class _DrawingAreaState extends State<DrawingArea> {
 
           return Listener(
             behavior: HitTestBehavior.opaque,
-            onPointerHover: (e) =>
-                _handlePointer(e, isContact: false, isLeave: false),
+            onPointerHover: (e) {
+              _hasHoverInput = true;
+              _handlePointer(e, isContact: false, isLeave: false);
+            },
             onPointerDown: (e) =>
                 _handlePointer(e, isContact: true, isLeave: false),
             onPointerMove: (e) =>
                 _handlePointer(e, isContact: true, isLeave: false),
-            onPointerUp: (e) =>
-                _handlePointer(e, isContact: false, isLeave: false),
+            onPointerUp: (e) {
+              _handlePointer(e, isContact: false, isLeave: !_hasHoverInput);
+            },
             onPointerCancel: (e) =>
                 _handlePointer(e, isContact: false, isLeave: true),
             child: MouseRegion(

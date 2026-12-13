@@ -265,6 +265,8 @@ fn handle_control_request(setup: &[u8; 8], max_len: usize) -> (i32, Vec<u8>) {
 
 pub struct VirtualTablet {
     port: u32,
+    last_x_norm: f32,
+    last_y_norm: f32,
     report_tx: UnboundedSender<[u8; REPORT_LEN]>,
     worker_handle: JoinHandle<()>,
 }
@@ -299,12 +301,18 @@ impl VirtualTablet {
 
         Ok(Self {
             port,
+            last_x_norm: 0.5,
+            last_y_norm: 0.5,
             report_tx,
             worker_handle,
         })
     }
 
     pub fn send_pencil_report(&mut self, report: &PencilReport) -> io::Result<()> {
+        if (report.flags & FLAG_IN_RANGE) != 0 {
+            self.last_x_norm = report.x_norm.clamp(0.0, 1.0);
+            self.last_y_norm = report.y_norm.clamp(0.0, 1.0);
+        }
         let mut raw = [0u8; REPORT_LEN];
         encode_intuos_v2_report(report, &mut raw);
         let _ = self.report_tx.send(raw);
@@ -315,8 +323,8 @@ impl VirtualTablet {
         let report = PencilReport {
             seq: 0,
             timestamp_us: 0,
-            x_norm: 0.0,
-            y_norm: 0.0,
+            x_norm: self.last_x_norm,
+            y_norm: self.last_y_norm,
             pressure: 0.0,
             tilt_x_deg: 0.0,
             tilt_y_deg: 0.0,
@@ -436,6 +444,21 @@ pub fn encode_intuos_v2_report(report: &PencilReport, out: &mut [u8; REPORT_LEN]
     out.fill(0);
     out[0] = 0x10;
 
+    let x_clamped = report.x_norm.clamp(0.0, 1.0);
+    let y_clamped = report.y_norm.clamp(0.0, 1.0);
+    let x = (x_clamped * MAX_X).round() as u32;
+    let y = (y_clamped * MAX_Y).round() as u32;
+
+    let x_bytes = x.to_le_bytes();
+    out[2] = x_bytes[0];
+    out[3] = x_bytes[1];
+    out[4] = x_bytes[2];
+
+    let y_bytes = y.to_le_bytes();
+    out[5] = y_bytes[0];
+    out[6] = y_bytes[1];
+    out[7] = y_bytes[2];
+
     let in_range = (report.flags & FLAG_IN_RANGE) != 0;
     if !in_range {
         return;
@@ -460,21 +483,6 @@ pub fn encode_intuos_v2_report(report: &PencilReport, out: &mut [u8; REPORT_LEN]
         pen_byte |= 0x10;
     }
     out[1] = pen_byte;
-
-    let x_clamped = report.x_norm.clamp(0.0, 1.0);
-    let y_clamped = report.y_norm.clamp(0.0, 1.0);
-    let x = (x_clamped * MAX_X).round() as u32;
-    let y = (y_clamped * MAX_Y).round() as u32;
-
-    let x_bytes = x.to_le_bytes();
-    out[2] = x_bytes[0];
-    out[3] = x_bytes[1];
-    out[4] = x_bytes[2];
-
-    let y_bytes = y.to_le_bytes();
-    out[5] = y_bytes[0];
-    out[6] = y_bytes[1];
-    out[7] = y_bytes[2];
 
     let pressure_val = if tip {
         (report.pressure.clamp(0.0, 1.0) * MAX_PRESSURE).round() as u16
@@ -586,12 +594,12 @@ mod tests {
     }
 
     #[test]
-    fn encodes_proximity_leave_zeroed() {
+    fn encodes_proximity_leave_preserves_position() {
         let report = PencilReport {
             seq: 2,
             timestamp_us: 200,
-            x_norm: 0.9,
-            y_norm: 0.9,
+            x_norm: 0.5,
+            y_norm: 0.5,
             pressure: 0.8,
             tilt_x_deg: 20.0,
             tilt_y_deg: 20.0,
@@ -602,7 +610,12 @@ mod tests {
         let mut raw = [0xffu8; REPORT_LEN];
         encode_intuos_v2_report(&report, &mut raw);
         assert_eq!(raw[0], 0x10);
-        assert!(raw[1..].iter().all(|&b| b == 0));
+        assert_eq!(raw[1], 0);
+        let x = u32::from_le_bytes([raw[2], raw[3], raw[4], 0]);
+        let y = u32::from_le_bytes([raw[5], raw[6], raw[7], 0]);
+        assert_eq!(x, 31100);
+        assert_eq!(y, 21600);
+        assert!(raw[8..].iter().all(|&b| b == 0));
     }
 
     #[test]
