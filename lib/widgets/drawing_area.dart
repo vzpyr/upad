@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +9,11 @@ import '../models/upad_settings.dart';
 import '../protocol/upad_protocol.dart';
 import '../services/host_server.dart';
 import '../services/pencil_bridge.dart';
+import '../theme/theme_builder.dart';
+import 'background_layer.dart';
+import 'canvas_surface_painter.dart';
+import 'reticle_painter.dart';
+import 'viewport_aligned.dart';
 
 class PencilLiveState extends ChangeNotifier {
   double xNorm = 0.5;
@@ -33,12 +39,18 @@ class DrawingArea extends StatefulWidget {
     required this.server,
     required this.bridge,
     required this.liveState,
+    this.backgroundBytes,
+    this.viewportKey,
+    this.viewportSize = Size.zero,
   });
 
   final UpadSettings settings;
   final HostServer server;
   final PencilBridge bridge;
   final PencilLiveState liveState;
+  final Uint8List? backgroundBytes;
+  final GlobalKey? viewportKey;
+  final Size viewportSize;
 
   @override
   State<DrawingArea> createState() => _DrawingAreaState();
@@ -343,62 +355,104 @@ class _DrawingAreaState extends State<DrawingArea> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final hasDrawingBackground =
+        widget.backgroundBytes != null &&
+        widget.settings.showsBackgroundInDrawingArea;
 
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: AnimatedBuilder(
-        animation: widget.server,
-        builder: (context, _) {
-          final syncedAspect = _syncedAspectRatio();
-          return LayoutBuilder(
-            builder: (context, constraints) {
-              final size = Size(constraints.maxWidth, constraints.maxHeight);
-              _lastCanvasSize = size;
-              final activeRect = _activeRectFor(size, syncedAspect);
-              if (size.height > 0) {
-                widget.server.updateDeviceMetadata(
-                  deviceName: 'iPad',
-                  aspectRatio: activeRect.width / activeRect.height,
-                );
-              }
-
-              return Listener(
-                behavior: HitTestBehavior.opaque,
-                onPointerHover: (e) {
-                  _hasHoverInput = true;
-                  _handlePointer(e, isContact: false, isLeave: false);
-                },
-                onPointerDown: (e) =>
-                    _handlePointer(e, isContact: true, isLeave: false),
-                onPointerMove: (e) =>
-                    _handlePointer(e, isContact: true, isLeave: false),
-                onPointerUp: (e) {
-                  _handlePointer(e, isContact: false, isLeave: !_hasHoverInput);
-                },
-                onPointerCancel: (e) =>
-                    _handlePointer(e, isContact: false, isLeave: true),
-                child: MouseRegion(
-                  onExit: (e) {
-                    if (_isStylus(e)) {
-                      _sendProximityLeave();
-                    }
-                  },
-                  child: CustomPaint(
-                    painter: _CanvasPainter(
-                      colorScheme: colorScheme,
-                      liveState: widget.liveState,
-                      activeRect: activeRect,
-                      showAreaOutline: widget.settings.showAreaOutline,
-                      showReticle: widget.settings.showCursorReticle,
-                    ),
-                    child: const SizedBox.expand(),
-                  ),
-                ),
+    final canvasContent = AnimatedBuilder(
+      animation: widget.server,
+      builder: (context, _) {
+        final syncedAspect = _syncedAspectRatio();
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final size = Size(constraints.maxWidth, constraints.maxHeight);
+            _lastCanvasSize = size;
+            final activeRect = _activeRectFor(size, syncedAspect);
+            if (size.height > 0) {
+              widget.server.updateDeviceMetadata(
+                deviceName: 'iPad',
+                aspectRatio: activeRect.width / activeRect.height,
               );
-            },
-          );
-        },
+            }
+
+            return Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerHover: (e) {
+                _hasHoverInput = true;
+                _handlePointer(e, isContact: false, isLeave: false);
+              },
+              onPointerDown: (e) =>
+                  _handlePointer(e, isContact: true, isLeave: false),
+              onPointerMove: (e) =>
+                  _handlePointer(e, isContact: true, isLeave: false),
+              onPointerUp: (e) {
+                _handlePointer(e, isContact: false, isLeave: !_hasHoverInput);
+              },
+              onPointerCancel: (e) =>
+                  _handlePointer(e, isContact: false, isLeave: true),
+              child: MouseRegion(
+                onExit: (e) {
+                  if (_isStylus(e)) {
+                    _sendProximityLeave();
+                  }
+                },
+                child: CustomPaint(
+                  painter: _CanvasPainter(
+                    colorScheme: colorScheme,
+                    liveState: widget.liveState,
+                    activeRect: activeRect,
+                    settings: widget.settings,
+                    hasBackground: hasDrawingBackground,
+                  ),
+                  child: const SizedBox.expand(),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    Widget? backgroundChild;
+    if (hasDrawingBackground) {
+      final layer = BackgroundLayer(
+        imageBytes: widget.backgroundBytes!,
+        fit: widget.settings.boxFit,
+        blur: widget.settings.drawingBlur,
+        dim: widget.settings.drawingDim,
+        opacity: widget.settings.drawingOpacity,
+      );
+      if (widget.settings.backgroundPlacement == BackgroundPlacement.both &&
+          widget.viewportKey != null &&
+          !widget.viewportSize.isEmpty) {
+        backgroundChild = Positioned.fill(
+          child: ViewportAligned(
+            viewportKey: widget.viewportKey!,
+            viewportSize: widget.viewportSize,
+            child: layer,
+          ),
+        );
+      } else {
+        backgroundChild = Positioned.fill(child: layer);
+      }
+    }
+
+    return Material(
+      type: MaterialType.card,
+      color: hasDrawingBackground
+          ? resolveCanvasFillColor(colorScheme, widget.settings)
+          : colorScheme.surfaceContainerLowest,
+      shadowColor: Colors.transparent,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(widget.settings.cornerRadius),
       ),
+      clipBehavior: Clip.antiAlias,
+      child: backgroundChild != null
+          ? Stack(
+              fit: StackFit.expand,
+              children: [backgroundChild, canvasContent],
+            )
+          : canvasContent,
     );
   }
 }
@@ -408,32 +462,28 @@ class _CanvasPainter extends CustomPainter {
     required this.colorScheme,
     required this.liveState,
     required this.activeRect,
-    required this.showAreaOutline,
-    required this.showReticle,
+    required this.settings,
+    required this.hasBackground,
   }) : super(repaint: liveState);
 
   final ColorScheme colorScheme;
   final PencilLiveState liveState;
   final Rect activeRect;
-  final bool showAreaOutline;
-  final bool showReticle;
+  final UpadSettings settings;
+  final bool hasBackground;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final bgPaint = Paint()..color = colorScheme.surfaceContainerLowest;
-    canvas.drawRect(Offset.zero & size, bgPaint);
+    paintCanvasSurface(
+      canvas: canvas,
+      size: size,
+      activeRect: activeRect,
+      colorScheme: colorScheme,
+      settings: settings,
+      hasBackground: hasBackground,
+    );
 
-    if (showAreaOutline && activeRect != (Offset.zero & size)) {
-      final activeBg = Paint()..color = colorScheme.surface;
-      canvas.drawRect(activeRect, activeBg);
-      final framePaint = Paint()
-        ..color = colorScheme.outlineVariant
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.0;
-      canvas.drawRect(activeRect, framePaint);
-    }
-
-    if (!showReticle || !liveState.inRange) {
+    if (!settings.showCursorReticle || !liveState.inRange) {
       return;
     }
 
@@ -441,42 +491,43 @@ class _CanvasPainter extends CustomPainter {
       activeRect.left + liveState.xNorm * activeRect.width,
       activeRect.top + liveState.yNorm * activeRect.height,
     );
-    final accent = liveState.eraserActive
-        ? colorScheme.tertiary
-        : colorScheme.primary;
-
-    final outerRadius = 12.0 + (1.0 - liveState.hoverDistance) * 8.0;
-    final outerPaint = Paint()
-      ..color = liveState.tipContact ? accent : colorScheme.outline
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.5;
-    canvas.drawCircle(center, outerRadius, outerPaint);
-
-    final tiltOffset = Offset(
-      (liveState.tiltXDeg / 90.0) * outerRadius,
-      (liveState.tiltYDeg / 90.0) * outerRadius,
+    paintReticle(
+      canvas: canvas,
+      center: center,
+      colorScheme: colorScheme,
+      style: settings.reticleStyle,
+      size: settings.reticleSize,
+      colorMode: settings.reticleColorMode,
+      customColor: settings.reticleCustomColor,
+      opacity: settings.reticleOpacity,
+      tipContact: liveState.tipContact,
+      eraserActive: liveState.eraserActive,
+      pressure: liveState.pressure,
+      tiltXDeg: liveState.tiltXDeg,
+      tiltYDeg: liveState.tiltYDeg,
+      hoverDistance: liveState.hoverDistance,
     );
-    final tiltPaint = Paint()
-      ..color = colorScheme.onSurfaceVariant
-      ..strokeWidth = 1.0;
-    canvas.drawLine(center, center + tiltOffset, tiltPaint);
-
-    if (liveState.tipContact) {
-      final dotRadius = 2.0 + liveState.pressure * 8.0;
-      final dotPaint = Paint()..color = accent;
-      canvas.drawCircle(center, dotRadius, dotPaint);
-    } else {
-      final dotPaint = Paint()..color = colorScheme.onSurfaceVariant;
-      canvas.drawCircle(center, 2.0, dotPaint);
-    }
   }
 
   @override
   bool shouldRepaint(_CanvasPainter oldDelegate) {
     return oldDelegate.colorScheme != colorScheme ||
         oldDelegate.activeRect != activeRect ||
-        oldDelegate.showAreaOutline != showAreaOutline ||
-        oldDelegate.showReticle != showReticle ||
+        oldDelegate.hasBackground != hasBackground ||
+        oldDelegate.settings.cornerRadius != settings.cornerRadius ||
+        oldDelegate.settings.canvasSurfaceMode != settings.canvasSurfaceMode ||
+        oldDelegate.settings.canvasCustomColorValue !=
+            settings.canvasCustomColorValue ||
+        oldDelegate.settings.canvasGridStyle != settings.canvasGridStyle ||
+        oldDelegate.settings.showAreaOutline != settings.showAreaOutline ||
+        oldDelegate.settings.outlineWidth != settings.outlineWidth ||
+        oldDelegate.settings.showCursorReticle != settings.showCursorReticle ||
+        oldDelegate.settings.reticleStyle != settings.reticleStyle ||
+        oldDelegate.settings.reticleSize != settings.reticleSize ||
+        oldDelegate.settings.reticleColorMode != settings.reticleColorMode ||
+        oldDelegate.settings.reticleCustomColorValue !=
+            settings.reticleCustomColorValue ||
+        oldDelegate.settings.reticleOpacity != settings.reticleOpacity ||
         oldDelegate.liveState != liveState;
   }
 }

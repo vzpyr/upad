@@ -7,6 +7,8 @@ import 'models/upad_settings.dart';
 import 'services/host_server.dart';
 import 'services/pencil_bridge.dart';
 import 'theme/app_tokens.dart';
+import 'theme/theme_builder.dart';
+import 'widgets/background_layer.dart';
 import 'widgets/connection_dialog.dart';
 import 'widgets/drawing_area.dart';
 import 'widgets/settings_dialog.dart';
@@ -36,6 +38,9 @@ class _UpadAppState extends State<UpadApp> {
   late final PencilBridge _bridge;
   late final HostServer _server;
   late final PencilLiveState _liveState;
+  Uint8List? _backgroundBytes;
+  late ResolvedColorSchemes _resolvedSchemes;
+  int _schemeGeneration = 0;
 
   @override
   void initState() {
@@ -44,8 +49,39 @@ class _UpadAppState extends State<UpadApp> {
     _bridge = PencilBridge();
     _liveState = PencilLiveState();
     _server = HostServer(_settings, 'iPad');
+    _backgroundBytes = _settings.decodeBackgroundBytes();
+    _resolvedSchemes = buildSeedSchemes(_settings);
+    if (_settings.colorSource == ColorSourceMode.backdrop &&
+        _backgroundBytes != null) {
+      unawaited(_resolveImageSchemes(_settings, _backgroundBytes!));
+    }
     if (widget.autoStartServer) {
       unawaited(_initServices());
+    }
+  }
+
+  Future<void> _resolveImageSchemes(
+    UpadSettings settings,
+    Uint8List imageBytes,
+  ) async {
+    final generation = ++_schemeGeneration;
+    try {
+      final schemes = await buildSchemesFromImageBytes(
+        imageBytes: imageBytes,
+        variant: settings.schemeVariant,
+        oledDark: settings.oledDark,
+      );
+      if (mounted && generation == _schemeGeneration) {
+        setState(() {
+          _resolvedSchemes = schemes;
+        });
+      }
+    } catch (_) {
+      if (mounted && generation == _schemeGeneration) {
+        setState(() {
+          _resolvedSchemes = buildSeedSchemes(settings);
+        });
+      }
     }
   }
 
@@ -64,8 +100,38 @@ class _UpadAppState extends State<UpadApp> {
   }
 
   void _updateSettings(UpadSettings next) {
+    final prev = _settings;
+    final bgChanged = next.backgroundImageBase64 != prev.backgroundImageBase64;
+    final schemeInputsChanged =
+        next.colorSource != prev.colorSource ||
+        next.seedColorValue != prev.seedColorValue ||
+        next.schemeVariant != prev.schemeVariant ||
+        next.oledDark != prev.oledDark ||
+        bgChanged;
+
     setState(() {
       _settings = next;
+      if (bgChanged) {
+        _backgroundBytes = next.decodeBackgroundBytes();
+      }
+      if (schemeInputsChanged) {
+        if (next.colorSource == ColorSourceMode.backdrop &&
+            _backgroundBytes != null) {
+          if (prev.colorSource == ColorSourceMode.backdrop &&
+              !bgChanged &&
+              next.schemeVariant == prev.schemeVariant &&
+              next.oledDark) {
+            _resolvedSchemes = ResolvedColorSchemes(
+              light: _resolvedSchemes.light,
+              dark: applyOledSurface(_resolvedSchemes.dark, true),
+            );
+          }
+          unawaited(_resolveImageSchemes(next, _backgroundBytes!));
+        } else {
+          ++_schemeGeneration;
+          _resolvedSchemes = buildSeedSchemes(next);
+        }
+      }
     });
     unawaited(next.save());
     unawaited(_server.updateSettings(next));
@@ -82,33 +148,34 @@ class _UpadAppState extends State<UpadApp> {
 
   @override
   Widget build(BuildContext context) {
-    final lightScheme = ColorScheme.fromSeed(
-      seedColor: Colors.indigo,
-      brightness: Brightness.light,
-    );
-    final darkScheme = ColorScheme.fromSeed(
-      seedColor: Colors.indigo,
-      brightness: Brightness.dark,
-    );
-
+    final title = _settings.appTitle.trim();
     return MaterialApp(
-      title: 'uPad',
+      title: title.isEmpty ? 'uPad' : title,
       debugShowCheckedModeBanner: false,
       themeMode: _settings.themeMode,
-      theme: ThemeData(useMaterial3: true, colorScheme: lightScheme),
-      darkTheme: ThemeData(useMaterial3: true, colorScheme: darkScheme),
+      theme: ThemeData(
+        useMaterial3: true,
+        fontFamily: 'Google Sans',
+        colorScheme: _resolvedSchemes.light,
+      ),
+      darkTheme: ThemeData(
+        useMaterial3: true,
+        fontFamily: 'Google Sans',
+        colorScheme: _resolvedSchemes.dark,
+      ),
       home: UpadHomePage(
         settings: _settings,
         server: _server,
         bridge: _bridge,
         liveState: _liveState,
+        backgroundBytes: _backgroundBytes,
         onSettingsChanged: _updateSettings,
       ),
     );
   }
 }
 
-class UpadHomePage extends StatelessWidget {
+class UpadHomePage extends StatefulWidget {
   const UpadHomePage({
     super.key,
     required this.settings,
@@ -116,6 +183,7 @@ class UpadHomePage extends StatelessWidget {
     required this.bridge,
     required this.liveState,
     required this.onSettingsChanged,
+    this.backgroundBytes,
   });
 
   final UpadSettings settings;
@@ -123,11 +191,20 @@ class UpadHomePage extends StatelessWidget {
   final PencilBridge bridge;
   final PencilLiveState liveState;
   final ValueChanged<UpadSettings> onSettingsChanged;
+  final Uint8List? backgroundBytes;
+
+  @override
+  State<UpadHomePage> createState() => _UpadHomePageState();
+}
+
+class _UpadHomePageState extends State<UpadHomePage> {
+  final _viewportKey = GlobalKey();
 
   void _openConnectionDialog(BuildContext context) {
     showDialog<void>(
       context: context,
-      builder: (_) => ConnectionDialog(server: server, liveState: liveState),
+      builder: (_) =>
+          ConnectionDialog(server: widget.server, liveState: widget.liveState),
     );
   }
 
@@ -135,92 +212,119 @@ class UpadHomePage extends StatelessWidget {
     showDialog<void>(
       context: context,
       builder: (_) => SettingsDialog(
-        initialSettings: settings,
-        onChanged: onSettingsChanged,
+        initialSettings: widget.settings,
+        onChanged: widget.onSettingsChanged,
       ),
     );
   }
 
   @override
   Widget build(BuildContext context) {
+    final settings = widget.settings;
     final textTheme = Theme.of(context).textTheme;
     final isPadded =
         Theme.of(context).materialTapTargetSize == MaterialTapTargetSize.padded;
-    final headerPadding = isPadded
-        ? const EdgeInsets.fromLTRB(
-            AppSpacing.lg,
-            AppSpacing.md,
-            AppSpacing.md,
-            AppSpacing.sm,
-          )
-        : const EdgeInsets.fromLTRB(
-            AppSpacing.lg,
-            AppSpacing.lg,
-            AppSpacing.lg,
-            AppSpacing.md,
-          );
+    final gap = settings.outerSpacingValue;
+    final tapExtra = isPadded ? AppSpacing.xs : 0.0;
+    final headerPadding = EdgeInsets.fromLTRB(
+      gap,
+      (gap - tapExtra).clamp(0.0, double.infinity),
+      (gap - tapExtra).clamp(0.0, double.infinity),
+      (gap - tapExtra).clamp(0.0, double.infinity),
+    );
 
-    return Scaffold(
-      body: Column(
-        children: [
-          SafeArea(
-            bottom: false,
-            child: Padding(
-              padding: headerPadding,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: AnimatedBuilder(
-                        animation: server,
-                        builder: (context, _) {
-                          final (icon, label) = _statusPresentation(server);
-                          return FilledButton.tonalIcon(
-                            icon: Icon(icon),
-                            label: Text(label),
-                            onPressed: () => _openConnectionDialog(context),
-                          );
-                        },
+    final hasSurroundingBackground =
+        widget.backgroundBytes != null && settings.showsBackgroundInSurrounding;
+
+    return LayoutBuilder(
+      key: _viewportKey,
+      builder: (context, constraints) {
+        final viewportSize = Size(constraints.maxWidth, constraints.maxHeight);
+        final scaffold = Scaffold(
+          backgroundColor: hasSurroundingBackground ? Colors.transparent : null,
+          body: Column(
+            children: [
+              SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: headerPadding,
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: AnimatedBuilder(
+                            animation: widget.server,
+                            builder: (context, _) {
+                              final (icon, label) = _statusPresentation(
+                                widget.server,
+                              );
+                              return FilledButton.tonalIcon(
+                                icon: Icon(icon),
+                                label: Text(label),
+                                onPressed: () => _openConnectionDialog(context),
+                              );
+                            },
+                          ),
+                        ),
                       ),
-                    ),
-                  ),
-                  Text('uPad', style: textTheme.titleLarge),
-                  Expanded(
-                    child: Align(
-                      alignment: AlignmentDirectional.centerEnd,
-                      child: IconButton.filledTonal(
-                        tooltip: 'Settings',
-                        icon: const Icon(Icons.settings_outlined),
-                        onPressed: () => _openSettingsDialog(context),
+                      if (settings.showAppTitle &&
+                          settings.appTitle.trim().isNotEmpty)
+                        Text(settings.appTitle, style: textTheme.titleLarge),
+                      Expanded(
+                        child: Align(
+                          alignment: AlignmentDirectional.centerEnd,
+                          child: IconButton.filledTonal(
+                            tooltip: 'Settings',
+                            icon: const Icon(Icons.settings_outlined),
+                            onPressed: () => _openSettingsDialog(context),
+                          ),
+                        ),
                       ),
-                    ),
+                    ],
                   ),
-                ],
-              ),
-            ),
-          ),
-          Expanded(
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.md,
-                  0,
-                  AppSpacing.md,
-                  AppSpacing.md,
-                ),
-                child: DrawingArea(
-                  settings: settings,
-                  server: server,
-                  bridge: bridge,
-                  liveState: liveState,
                 ),
               ),
-            ),
+              Expanded(
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: EdgeInsets.fromLTRB(gap, 0, gap, gap),
+                    child: DrawingArea(
+                      settings: settings,
+                      server: widget.server,
+                      bridge: widget.bridge,
+                      liveState: widget.liveState,
+                      backgroundBytes: widget.backgroundBytes,
+                      viewportKey: _viewportKey,
+                      viewportSize: viewportSize,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+
+        if (!hasSurroundingBackground) {
+          return scaffold;
+        }
+
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            ColoredBox(color: Theme.of(context).colorScheme.surface),
+            BackgroundLayer(
+              imageBytes: widget.backgroundBytes!,
+              fit: settings.boxFit,
+              blur: settings.surroundingBlur,
+              dim: settings.surroundingDim,
+              opacity: settings.surroundingOpacity,
+            ),
+            scaffold,
+          ],
+        );
+      },
     );
   }
 

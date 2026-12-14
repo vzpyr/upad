@@ -9,6 +9,12 @@ import 'package:upad/main.dart';
 import 'package:upad/models/upad_settings.dart';
 import 'package:upad/protocol/upad_protocol.dart';
 import 'package:upad/services/host_server.dart';
+import 'package:upad/theme/theme_builder.dart';
+import 'package:upad/widgets/background_layer.dart';
+import 'package:upad/widgets/color_picker_dialog.dart';
+import 'package:upad/widgets/drawing_area.dart';
+import 'package:upad/widgets/settings_previews.dart';
+import 'package:upad/widgets/viewport_aligned.dart';
 
 void main() {
   test('protocol encodes pencil report with exact length and fields', () {
@@ -112,13 +118,17 @@ void main() {
     final buttonRect = tester.getRect(
       find.widgetWithText(FilledButton, 'Starting'),
     );
-    final cardRect = tester.getRect(find.byType(Card));
+    final settingsRect = tester.getRect(find.byTooltip('Settings'));
+    final drawingRect = tester.getRect(find.byType(DrawingArea));
+    final scaffoldRect = tester.getRect(find.byType(Scaffold));
     expect(buttonRect.left, closeTo(16.0, 0.01));
-    expect(cardRect.left + 4.0, closeTo(buttonRect.left, 0.01));
+    expect(drawingRect.left, closeTo(16.0, 0.01));
+    expect(scaffoldRect.right - drawingRect.right, closeTo(16.0, 0.01));
+    expect(scaffoldRect.bottom - drawingRect.bottom, closeTo(16.0, 0.01));
+    expect(settingsRect.right, lessThanOrEqualTo(scaffoldRect.right - 12.0));
 
-    final canvasRect = tester.getRect(find.byType(Card));
     final touchGesture = await tester.startGesture(
-      canvasRect.center,
+      drawingRect.center,
       kind: PointerDeviceKind.touch,
     );
     await touchGesture.moveBy(const Offset(20, 20));
@@ -136,25 +146,59 @@ void main() {
     await tester.pumpAndSettle();
 
     final stylusGesture = await tester.startGesture(
-      canvasRect.center,
+      drawingRect.center,
       kind: PointerDeviceKind.stylus,
     );
     await stylusGesture.moveBy(const Offset(10, 10));
     await stylusGesture.up();
     await tester.pump();
 
+    final titleStyle = Theme.of(tester.element(find.text('uPad')))
+        .textTheme
+        .titleLarge;
+    expect(titleStyle?.fontFamily, 'Google Sans');
+
     await tester.tap(find.byTooltip('Settings'));
     await tester.pumpAndSettle();
     expect(find.text('Settings'), findsOneWidget);
+    expect(find.text('OLED dark'), findsOneWidget);
+    expect(find.text('Color engine'), findsOneWidget);
+
+    await tester.tap(find.text('Backdrop').first);
+    await tester.pumpAndSettle();
     expect(find.text('Fullscreen'), findsOneWidget);
+    expect(find.text('Show title'), findsOneWidget);
+    expect(find.text('Outer spacing'), findsOneWidget);
+    await tester.ensureVisible(find.text('Fullscreen'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Fullscreen'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.text('Header label'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'uPad'),
+      'Studio Pad',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Studio Pad'), findsNWidgets(2));
+
+    await tester.ensureVisible(find.text('Show title'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show title'));
+    await tester.pumpAndSettle();
+    expect(find.text('Studio Pad'), findsNothing);
+
+    await tester.tap(find.text('Canvas'));
+    await tester.pumpAndSettle();
     expect(find.text('Fill drawing area'), findsOneWidget);
     expect(find.text('Show active area outline'), findsOneWidget);
     expect(find.text('Match tablet aspect ratio'), findsNothing);
+
+    await tester.tap(find.text('Input'));
+    await tester.pumpAndSettle();
     expect(find.text('Double-tap action'), findsOneWidget);
     expect(find.text('Squeeze action'), findsOneWidget);
-
-    await tester.tap(find.text('Fullscreen'));
-    await tester.pumpAndSettle();
 
     await tester.tap(find.text('Reset defaults'));
     await tester.pumpAndSettle();
@@ -205,4 +249,156 @@ void main() {
       server.dispose();
     },
   );
+
+  test('theme builder applies oled dark surfaces and scheme variants', () {
+    const monochromeOled = UpadSettings(
+      schemeVariant: DynamicSchemeVariant.monochrome,
+      oledDark: true,
+    );
+    final schemes = buildSeedSchemes(monochromeOled);
+    expect(schemes.dark.surface, Colors.black);
+    expect(schemes.dark.surfaceContainerLowest, Colors.black);
+    expect(schemes.light.surface, isNot(Colors.black));
+
+    final vibrantSchemes = buildSeedSchemes(
+      const UpadSettings(
+        schemeVariant: DynamicSchemeVariant.vibrant,
+        seedColorValue: 0xFF009688,
+        oledDark: false,
+      ),
+    );
+    expect(vibrantSchemes.dark.surface, isNot(Colors.black));
+    expect(vibrantSchemes.light.primary, isNot(schemes.light.primary));
+  });
+
+  testWidgets('color picker dialog parses hex input and returns chosen color', (
+    tester,
+  ) async {
+    Color? picked;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: Center(
+              child: FilledButton(
+                onPressed: () async {
+                  picked = await showDialog<Color>(
+                    context: context,
+                    builder: (_) => const ColorPickerDialog(
+                      title: 'Choose custom color',
+                      initialColor: Color(0xFF3F51B5),
+                    ),
+                  );
+                },
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '#112233');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apply'));
+    await tester.pumpAndSettle();
+
+    expect(picked?.toARGB32(), 0xFF112233);
+  });
+
+  testWidgets('background placement and reticle customization render cleanly', (
+    tester,
+  ) async {
+    const samplePngBase64 =
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    const settings = UpadSettings(
+      themePreference: AppThemePreference.dark,
+      showAppTitle: false,
+      outerSpacing: OuterSpacing.compact,
+      cornerRadius: 24.0,
+      oledDark: true,
+      schemeVariant: DynamicSchemeVariant.expressive,
+      colorSource: ColorSourceMode.backdrop,
+      backgroundImageBase64: samplePngBase64,
+      backgroundPlacement: BackgroundPlacement.both,
+      drawingBlur: 6.0,
+      drawingDim: 0.4,
+      drawingOpacity: 0.85,
+      surroundingBlur: 16.0,
+      surroundingDim: 0.25,
+      surroundingOpacity: 0.9,
+      canvasSurfaceMode: CanvasSurfaceMode.tinted,
+      canvasGridStyle: CanvasGridStyle.dots,
+      outlineWidth: 2.5,
+      reticleStyle: ReticleStyle.laserPointer,
+      reticleSize: ReticleSize.large,
+      reticleColorMode: ReticleColorMode.custom,
+      reticleCustomColorValue: 0xFFE91E63,
+      reticleOpacity: 0.8,
+    );
+
+    await tester.pumpWidget(
+      const UpadApp(initialSettings: settings, autoStartServer: false),
+    );
+    await tester.pump();
+
+    expect(find.text('uPad'), findsNothing);
+    expect(find.byType(BackgroundLayer), findsNWidgets(2));
+    expect(find.byType(ViewportAligned), findsOneWidget);
+
+    final scaffold = tester.widget<Scaffold>(find.byType(Scaffold));
+    expect(scaffold.backgroundColor, Colors.transparent);
+
+    final canvasRect = tester.getRect(find.byType(DrawingArea));
+    final scaffoldRect = tester.getRect(find.byType(Scaffold));
+    expect(canvasRect.left, closeTo(8.0, 0.01));
+    expect(scaffoldRect.right - canvasRect.right, closeTo(8.0, 0.01));
+    expect(scaffoldRect.bottom - canvasRect.bottom, closeTo(8.0, 0.01));
+
+    final stylus = await tester.startGesture(
+      canvasRect.center,
+      kind: PointerDeviceKind.stylus,
+    );
+    await stylus.moveBy(const Offset(12, 8));
+    await stylus.up();
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('Settings'));
+    await tester.pumpAndSettle();
+    expect(find.text('Backdrop colors'), findsOneWidget);
+
+    await tester.tap(find.text('Backdrop').first);
+    await tester.pumpAndSettle();
+    expect(find.byType(BackgroundPreviewCard), findsOneWidget);
+    expect(find.text('Drawing area image'), findsOneWidget);
+    expect(find.text('Surrounding area image'), findsOneWidget);
+
+    await tester.tap(find.text('Canvas'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ReticlePreviewCard), findsOneWidget);
+    await tester.ensureVisible(find.text('Reticle style'));
+    await tester.pumpAndSettle();
+    expect(find.text('Reticle style'), findsOneWidget);
+
+    await tester.ensureVisible(find.byType(ReticlePreviewCard));
+    await tester.pumpAndSettle();
+    expect(find.text('Hover'), findsOneWidget);
+    expect(find.text('Press'), findsOneWidget);
+
+    final previewRect = tester.getRect(find.byType(ReticlePreviewCard));
+    final previewTouch = await tester.startGesture(
+      previewRect.center,
+      kind: PointerDeviceKind.stylus,
+    );
+    await tester.pump();
+    expect(find.text('Pressing'), findsOneWidget);
+    await previewTouch.up();
+    await tester.pump();
+    expect(find.text('Hover'), findsOneWidget);
+
+    await tester.pump(const Duration(seconds: 6));
+  });
 }

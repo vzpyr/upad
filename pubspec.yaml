@@ -4,6 +4,10 @@ version: 1.0.0+1
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: Google Sans
+      fonts:
+        - asset: assets/fonts/GoogleSansFlex.ttf
 
 environment:
   sdk: ^3.14.0
@@ -11,6 +15,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  image_picker: ^1.2.4
   material_ui: ^1.13.0
   shared_preferences: ^2.5.6
 
