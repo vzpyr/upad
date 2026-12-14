@@ -48,7 +48,7 @@ async fn read_plist_packet(stream: &mut UnixStream) -> io::Result<(u32, Dictiona
     if total_len < USBMUXD_HEADER_LEN {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            "invalid usbmuxd packet length",
+            "Invalid usbmuxd packet length",
         ));
     }
     let payload_len = total_len - USBMUXD_HEADER_LEN;
@@ -58,7 +58,10 @@ async fn read_plist_packet(stream: &mut UnixStream) -> io::Result<(u32, Dictiona
     let value = Value::from_reader_xml(payload.as_slice())
         .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
     let dict = value.into_dictionary().ok_or_else(|| {
-        io::Error::new(io::ErrorKind::InvalidData, "usbmuxd plist not a dictionary")
+        io::Error::new(
+            io::ErrorKind::InvalidData,
+            "usbmuxd plist is not a dictionary",
+        )
     })?;
     Ok((tag, dict))
 }
@@ -106,7 +109,7 @@ pub async fn open_listener(socket_path: &Path) -> io::Result<UnixStream> {
         other => {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("unexpected usbmuxd Listen response: {other:?}"),
+                format!("Unexpected usbmuxd Listen response: {other:?}"),
             ));
         }
     }
@@ -192,13 +195,13 @@ pub async fn connect_device(
             } else {
                 Err(io::Error::new(
                     io::ErrorKind::ConnectionRefused,
-                    format!("usbmuxd Connect returned {number}"),
+                    format!("usbmuxd Connect failed with code {number}"),
                 ))
             }
         }
         other => Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("unexpected usbmuxd Connect response: {other:?}"),
+            format!("Unexpected usbmuxd Connect response: {other:?}"),
         )),
     }
 }

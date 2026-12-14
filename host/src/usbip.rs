@@ -167,7 +167,7 @@ fn find_free_vhci_port() -> io::Result<u32> {
     }
     Err(io::Error::new(
         io::ErrorKind::ResourceBusy,
-        "no free vhci_hcd high-speed port available",
+        "No free vhci_hcd high-speed port available",
     ))
 }
 
@@ -668,7 +668,7 @@ pub fn check_vhci_accessible() -> io::Result<()> {
     if !Path::new(VHCI_ATTACH_PATH).exists() {
         return Err(io::Error::new(
             io::ErrorKind::NotFound,
-            "vhci_hcd not loaded (/sys/devices/platform/vhci_hcd.0/attach missing)",
+            "vhci_hcd is not loaded (/sys/devices/platform/vhci_hcd.0/attach missing)",
         ));
     }
     OpenOptions::new().write(true).open(VHCI_ATTACH_PATH)?;

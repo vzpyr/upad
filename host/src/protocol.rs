@@ -143,7 +143,7 @@ impl Frame {
                 if payload.len() < 8 {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        "short hello payload",
+                        "Short hello payload",
                     ));
                 }
                 let protocol_version = payload[0];
@@ -154,7 +154,7 @@ impl Frame {
                 if payload.len() < 8 + name_len {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        "truncated hello device name",
+                        "Truncated hello device name",
                     ));
                 }
                 let device_name = String::from_utf8_lossy(&payload[8..8 + name_len]).into_owned();
@@ -169,7 +169,7 @@ impl Frame {
                 if payload.len() < 42 {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        "short pencil report payload",
+                        "Short pencil report payload",
                     ));
                 }
                 let seq = u32::from_le_bytes(payload[0..4].try_into().unwrap());
@@ -199,7 +199,7 @@ impl Frame {
                 if payload.len() < 12 {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        "short ping payload",
+                        "Short ping payload",
                     ));
                 }
                 Ok(Frame::Ping(PingPayload {
@@ -211,7 +211,7 @@ impl Frame {
                 if payload.len() < 14 {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        "short pong payload",
+                        "Short pong payload",
                     ));
                 }
                 Ok(Frame::Pong(PongPayload {
@@ -225,7 +225,7 @@ impl Frame {
                 if payload.is_empty() {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        "short test pulse payload",
+                        "Short test pulse payload",
                     ));
                 }
                 Ok(Frame::TestPulse { mode: payload[0] })
@@ -234,7 +234,7 @@ impl Frame {
                 if payload.len() < 16 {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        "short host status payload",
+                        "Short host status payload",
                     ));
                 }
                 let uhid_active = payload[0] != 0;
@@ -247,7 +247,7 @@ impl Frame {
                 if payload.len() <= offset {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        "truncated host status hidraw path",
+                        "Truncated host status hidraw path",
                     ));
                 }
                 let hidraw_path = String::from_utf8_lossy(&payload[15..offset]).into_owned();
@@ -255,7 +255,7 @@ impl Frame {
                 if payload.len() < offset + 1 + tablet_len {
                     return Err(io::Error::new(
                         io::ErrorKind::InvalidData,
-                        "truncated host status tablet name",
+                        "Truncated host status tablet name",
                     ));
                 }
                 let tablet_name =
@@ -272,7 +272,7 @@ impl Frame {
             }
             _ => Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("unknown frame kind: {kind:#x}"),
+                format!("Unknown frame kind: {kind:#x}"),
             )),
         }
     }
@@ -285,14 +285,14 @@ pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<Fram
     if magic != FRAME_MAGIC {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("invalid frame magic: {magic:#06x}"),
+            format!("Invalid frame magic: {magic:#06x}"),
         ));
     }
     let version = header[2];
     if version != PROTOCOL_VERSION {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("unsupported protocol version: {version}"),
+            format!("Unsupported protocol version: {version}"),
         ));
     }
     let kind = header[3];
@@ -300,7 +300,7 @@ pub async fn read_frame<R: AsyncRead + Unpin>(reader: &mut R) -> io::Result<Fram
     if len > MAX_PAYLOAD_LEN {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
-            format!("frame payload too large: {len}"),
+            format!("Frame payload too large: {len}"),
         ));
     }
     let mut payload = vec![0u8; len];

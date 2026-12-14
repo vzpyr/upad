@@ -33,22 +33,53 @@ const USBMUXD_SOCKET_PATH: &str = "/var/run/usbmuxd";
 #[command(
     name = "upad-host",
     version,
-    about = "uPad Linux host for usbmuxd and OpenTabletDriver"
+    about = "Bridge iPadOS Apple Pencil input over usbmuxd to OpenTabletDriver"
 )]
 struct Cli {
-    #[arg(long, default_value_t = 49200)]
+    #[arg(
+        short,
+        long,
+        value_name = "PORT",
+        default_value_t = 49200,
+        value_parser = clap::value_parser!(u16).range(1..=65535),
+        help = "TCP port on the iPadOS device"
+    )]
     port: u16,
 
-    #[arg(long, default_value = "pth-860")]
+    #[arg(
+        short,
+        long,
+        value_name = "ID",
+        default_value = "pth-860",
+        help = "OpenTabletDriver tablet profile to emulate"
+    )]
     tablet: String,
 
-    #[arg(long, value_enum, default_value_t = SmoothingMode::Off)]
+    #[arg(
+        short,
+        long,
+        value_enum,
+        value_name = "MODE",
+        default_value_t = SmoothingMode::Off,
+        help = "Output cursor smoothing preset"
+    )]
     smooth: SmoothingMode,
 
-    #[arg(long, default_value_t = 240)]
+    #[arg(
+        short,
+        long,
+        value_name = "HZ",
+        default_value_t = 240,
+        value_parser = clap::value_parser!(u16).range(60..=500),
+        help = "Output resampling rate in Hz when smoothing is active"
+    )]
     rate: u16,
 
-    #[arg(long)]
+    #[arg(
+        short,
+        long,
+        help = "List supported OpenTabletDriver tablet profiles and exit"
+    )]
     list_tablets: bool,
 }
 
@@ -97,17 +128,38 @@ impl HostState {
 }
 
 fn run_list_tablets() {
+    let stdout = io::stdout();
+    let mut out = io::BufWriter::new(stdout.lock());
+    if let Err(e) = writeln!(
+        out,
+        "{:<32} {:<30} {:<18} {:<7} Pressure",
+        "ID", "Tablet", "Dimensions", "Ratio"
+    ) {
+        if e.kind() == io::ErrorKind::BrokenPipe {
+            return;
+        }
+        eprintln!("Could not write tablet list: {e}");
+        std::process::exit(1);
+    }
     for profile in TABLET_PROFILES {
-        println!(
-            "{:<30} {:<30} {:.1}x{:.1} mm  ratio={:.3}  p={}",
+        let dims = format!("{:.1} × {:.1} mm", profile.width_mm, profile.height_mm);
+        if let Err(e) = writeln!(
+            out,
+            "{:<32} {:<30} {:<18} {:<7.3} {}",
             profile.id,
             profile.otd_name,
-            profile.width_mm,
-            profile.height_mm,
+            dims,
             profile.width_mm / profile.height_mm,
             profile.max_pressure
-        );
+        ) {
+            if e.kind() == io::ErrorKind::BrokenPipe {
+                return;
+            }
+            eprintln!("Could not write tablet list: {e}");
+            std::process::exit(1);
+        }
     }
+    let _ = out.flush();
 }
 
 async fn run_smoother_loop(state: Arc<HostState>) {
@@ -163,7 +215,7 @@ where
                 match frame {
                     Frame::Hello(hello) => {
                         println!(
-                            "connected: {} (proto v{}, aspect {:.3}, caps {:#06x})",
+                            "Client ready: {} (protocol v{}, aspect {:.3}, capabilities {:#06x})",
                             hello.device_name,
                             hello.protocol_version,
                             hello.aspect_ratio,
@@ -247,18 +299,18 @@ async fn run_device_session(
     state: Arc<HostState>,
 ) {
     println!(
-        "device attached: id={} serial={} type={}",
+        "Device attached (ID {}, serial {}, {})",
         device.device_id, device.serial, device.connection_type
     );
     loop {
         match connect_device(&socket_path, device.device_id, port).await {
             Ok(stream) => {
                 println!(
-                    "usbmuxd tunnel open: device={} port={port}",
+                    "Connected to iPadOS port {port} (device {})",
                     device.device_id
                 );
                 if let Err(e) = handle_stream(stream, Arc::clone(&state)).await {
-                    println!("device {} session ended: {e}", device.device_id);
+                    println!("Session ended for device {}: {e}", device.device_id);
                 }
                 state.smoother.lock().await.reset();
                 let mut tablet = state.tablet.lock().await;
@@ -279,7 +331,7 @@ async fn run_usbmuxd_loop(socket_path: PathBuf, port: u16, state: Arc<HostState>
         match open_listener(&socket_path).await {
             Ok(mut listener) => {
                 println!(
-                    "listening on {} for iPadOS port {port}",
+                    "Listening on {} for iPadOS port {port}",
                     socket_path.display()
                 );
                 loop {
@@ -302,11 +354,11 @@ async fn run_usbmuxd_loop(socket_path: PathBuf, port: u16, state: Arc<HostState>
                         Ok(UsbmuxEvent::Detached { device_id }) => {
                             if let Some(handle) = active_tasks.remove(&device_id) {
                                 handle.abort();
-                                println!("device detached: id={device_id}");
+                                println!("Device detached (ID {device_id})");
                             }
                         }
                         Err(e) => {
-                            eprintln!("usbmuxd listener error: {e}");
+                            eprintln!("Could not read usbmuxd events: {e}");
                             break;
                         }
                     }
@@ -316,7 +368,7 @@ async fn run_usbmuxd_loop(socket_path: PathBuf, port: u16, state: Arc<HostState>
                 }
             }
             Err(e) => {
-                eprintln!("waiting for usbmuxd at {}: {e}", socket_path.display());
+                eprintln!("Waiting for usbmuxd at {}: {e}", socket_path.display());
             }
         }
         sleep(Duration::from_secs(2)).await;
@@ -334,7 +386,7 @@ async fn main() {
 
     let Some(profile) = resolve_tablet_profile(&cli.tablet) else {
         eprintln!(
-            "unknown tablet '{}'; run `--list-tablets` to see all {} supported profiles",
+            "Unknown tablet '{}'. Run --list-tablets to see all {} supported profiles.",
             cli.tablet,
             TABLET_PROFILES.len()
         );
@@ -344,9 +396,8 @@ async fn main() {
     let tablet = match VirtualTablet::create(profile) {
         Ok(tablet) => tablet,
         Err(e) => {
-            eprintln!("failed to attach virtual USB tablet via vhci_hcd: {e}");
             eprintln!(
-                "load vhci-hcd and install host/99-vhci.rules to /etc/udev/rules.d/99-vhci.rules"
+                "Could not attach virtual USB tablet via vhci_hcd: {e}. Load vhci-hcd and install host/99-vhci.rules to /etc/udev/rules.d/99-vhci.rules."
             );
             std::process::exit(1);
         }
@@ -361,7 +412,7 @@ async fn main() {
 
     let initial_area = query_active_tablet_area(profile).await;
     println!(
-        "virtual tablet active: {} (hidraw: {}, otd area: {:.1}x{:.1} mm)",
+        "Virtual tablet active: {} (HID {}, area {:.1} × {:.1} mm)",
         profile.otd_name,
         find_hidraw_path(profile).unwrap_or_else(|| "pending".to_string()),
         initial_area.width,
@@ -385,6 +436,6 @@ async fn main() {
     }
     area_sync.abort();
     runner.abort();
-    println!("shutting down");
+    println!("Shutting down");
     let _ = io::stdout().flush();
 }
