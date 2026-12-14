@@ -115,15 +115,11 @@ class _UpadAppState extends State<UpadApp> {
     await _server.start();
   }
 
-  Future<void> _applySystemUi(UpadSettings settings) async {
-    await SystemChrome.setEnabledSystemUIMode(
+  Future<void> _applySystemUi(UpadSettings settings) {
+    return SystemChrome.setEnabledSystemUIMode(
       settings.fullscreen
           ? SystemUiMode.immersiveSticky
           : SystemUiMode.edgeToEdge,
-    );
-    await _bridge.setSystemUiOptions(
-      fullscreen: settings.fullscreen,
-      deferSystemGestures: settings.deferSystemGestures,
     );
   }
 

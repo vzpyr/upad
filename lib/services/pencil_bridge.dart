@@ -83,22 +83,6 @@ class PencilBridge {
     }
   }
 
-  Future<void> setSystemUiOptions({
-    required bool fullscreen,
-    required bool deferSystemGestures,
-  }) async {
-    try {
-      await _methodChannel.invokeMethod<void>('setSystemUiOptions', {
-        'fullscreen': fullscreen,
-        'deferSystemGestures': deferSystemGestures,
-      });
-    } on MissingPluginException {
-      return;
-    } on PlatformException {
-      return;
-    }
-  }
-
   Stream<NativePencilEvent> events() {
     return _eventChannel
         .receiveBroadcastStream()

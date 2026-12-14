@@ -338,7 +338,6 @@ void main() {
       themePreference: AppThemePreference.dark,
       fullscreen: true,
       ignoreBottomSafeArea: true,
-      deferSystemGestures: true,
       showAppTitle: false,
       outerSpacing: OuterSpacing.compact,
       cornerRadius: 24.0,
@@ -402,7 +401,6 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(BackgroundPreviewCard), findsOneWidget);
     expect(find.text('Ignore bottom safe area'), findsOneWidget);
-    expect(find.text('Require double swipe to exit'), findsOneWidget);
     expect(find.text('Drawing area image'), findsOneWidget);
     expect(find.text('Surrounding area image'), findsOneWidget);
 
@@ -442,7 +440,6 @@ void main() {
     final saved = UpadSettings(
       fullscreen: true,
       ignoreBottomSafeArea: true,
-      deferSystemGestures: true,
       appTitle: 'Sketch',
       backgroundImageBytes: imageBytes,
       backgroundPlacement: BackgroundPlacement.both,
@@ -455,7 +452,6 @@ void main() {
     final restored = await UpadSettings.load();
     expect(restored.fullscreen, isTrue);
     expect(restored.ignoreBottomSafeArea, isTrue);
-    expect(restored.deferSystemGestures, isTrue);
     expect(restored.appTitle, 'Sketch');
     expect(restored.backgroundImageBytes, imageBytes);
     expect(restored.backgroundPlacement, BackgroundPlacement.both);

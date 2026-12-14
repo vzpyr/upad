@@ -441,14 +441,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
         },
       ),
       SwitchListTile(
-        title: const Text('Require double swipe to exit'),
-        subtitle: const Text('Defer system edge gestures'),
-        value: _settings.deferSystemGestures,
-        onChanged: (value) {
-          _update(_settings.copyWith(deferSystemGestures: value));
-        },
-      ),
-      SwitchListTile(
         title: const Text('Show title'),
         subtitle: const Text('Display a label in the header'),
         value: _settings.showAppTitle,

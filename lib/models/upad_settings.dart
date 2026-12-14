@@ -93,7 +93,6 @@ class UpadSettings {
     this.themePreference = AppThemePreference.system,
     this.fullscreen = false,
     this.ignoreBottomSafeArea = false,
-    this.deferSystemGestures = false,
     this.showAppTitle = true,
     this.appTitle = 'uPad',
     this.outerSpacing = OuterSpacing.standard,
@@ -139,7 +138,6 @@ class UpadSettings {
   final AppThemePreference themePreference;
   final bool fullscreen;
   final bool ignoreBottomSafeArea;
-  final bool deferSystemGestures;
   final bool showAppTitle;
   final String appTitle;
   final OuterSpacing outerSpacing;
@@ -233,7 +231,6 @@ class UpadSettings {
     AppThemePreference? themePreference,
     bool? fullscreen,
     bool? ignoreBottomSafeArea,
-    bool? deferSystemGestures,
     bool? showAppTitle,
     String? appTitle,
     OuterSpacing? outerSpacing,
@@ -280,7 +277,6 @@ class UpadSettings {
       themePreference: themePreference ?? this.themePreference,
       fullscreen: fullscreen ?? this.fullscreen,
       ignoreBottomSafeArea: ignoreBottomSafeArea ?? this.ignoreBottomSafeArea,
-      deferSystemGestures: deferSystemGestures ?? this.deferSystemGestures,
       showAppTitle: showAppTitle ?? this.showAppTitle,
       appTitle: appTitle ?? this.appTitle,
       outerSpacing: outerSpacing ?? this.outerSpacing,
@@ -333,7 +329,6 @@ class UpadSettings {
     'themePreference': themePreference.index,
     'fullscreen': fullscreen,
     'ignoreBottomSafeArea': ignoreBottomSafeArea,
-    'deferSystemGestures': deferSystemGestures,
     'showAppTitle': showAppTitle,
     'appTitle': appTitle,
     'outerSpacing': outerSpacing.index,
@@ -387,7 +382,6 @@ class UpadSettings {
       ),
       fullscreen: _boolOr(map['fullscreen'], false),
       ignoreBottomSafeArea: _boolOr(map['ignoreBottomSafeArea'], false),
-      deferSystemGestures: _boolOr(map['deferSystemGestures'], false),
       showAppTitle: _boolOr(map['showAppTitle'], true),
       appTitle: _stringOr(map['appTitle'], 'uPad'),
       outerSpacing: _enumByIndex(
