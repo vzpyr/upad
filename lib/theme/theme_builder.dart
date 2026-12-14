@@ -113,3 +113,20 @@ Color resolveActiveSurfaceColor(
       );
   }
 }
+
+Color resolveOutlineColor(ColorScheme colorScheme, UpadSettings settings) {
+  switch (settings.outlineColorMode) {
+    case OutlineColorMode.subtle:
+      return colorScheme.outlineVariant;
+    case OutlineColorMode.outline:
+      return colorScheme.outline;
+    case OutlineColorMode.accent:
+      return colorScheme.primary;
+    case OutlineColorMode.tertiary:
+      return colorScheme.tertiary;
+    case OutlineColorMode.contrast:
+      return colorScheme.onSurface;
+    case OutlineColorMode.custom:
+      return settings.outlineCustomColor;
+  }
+}

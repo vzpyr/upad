@@ -42,9 +42,7 @@ void paintCanvasSurface({
         (settings.cornerRadius - stroke / 2).clamp(0.0, 32.0),
       );
       final framePaint = Paint()
-        ..color = hasBackground
-            ? colorScheme.outline
-            : colorScheme.outlineVariant
+        ..color = resolveOutlineColor(colorScheme, settings)
         ..style = PaintingStyle.stroke
         ..strokeWidth = stroke;
       canvas.drawRRect(

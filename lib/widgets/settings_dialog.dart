@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -32,7 +30,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
   late UpadSettings _settings;
   late final TextEditingController _portController;
   late final TextEditingController _titleController;
-  Uint8List? _backgroundPreviewBytes;
   String? _portError;
 
   @override
@@ -41,7 +38,6 @@ class _SettingsDialogState extends State<SettingsDialog> {
     _settings = widget.initialSettings;
     _portController = TextEditingController(text: _settings.port.toString());
     _titleController = TextEditingController(text: _settings.appTitle);
-    _backgroundPreviewBytes = _settings.decodeBackgroundBytes();
   }
 
   @override
@@ -52,13 +48,8 @@ class _SettingsDialogState extends State<SettingsDialog> {
   }
 
   void _update(UpadSettings next) {
-    final bgChanged =
-        next.backgroundImageBase64 != _settings.backgroundImageBase64;
     setState(() {
       _settings = next;
-      if (bgChanged) {
-        _backgroundPreviewBytes = next.decodeBackgroundBytes();
-      }
     });
     widget.onChanged(next);
   }
@@ -106,7 +97,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
     }
   }
 
-  Future<String?> _pickImageBase64() async {
+  Future<Uint8List?> _pickImageBytes() async {
     try {
       final picker = ImagePicker();
       final picked = await picker.pickImage(
@@ -119,18 +110,15 @@ class _SettingsDialogState extends State<SettingsDialog> {
         return null;
       }
       final bytes = await picked.readAsBytes();
-      if (bytes.isEmpty) {
-        return null;
-      }
-      return base64Encode(bytes);
+      return bytes.isEmpty ? null : bytes;
     } on PlatformException {
       return null;
     }
   }
 
   Future<void> _pickBackgroundImage() async {
-    final encoded = await _pickImageBase64();
-    if (!mounted || encoded == null) {
+    final bytes = await _pickImageBytes();
+    if (!mounted || bytes == null) {
       return;
     }
     final nextPlacement =
@@ -139,7 +127,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
         : _settings.backgroundPlacement;
     _update(
       _settings.copyWith(
-        backgroundImageBase64: encoded,
+        backgroundImageBytes: bytes,
         backgroundPlacement: nextPlacement,
       ),
     );
@@ -183,6 +171,17 @@ class _SettingsDialogState extends State<SettingsDialog> {
       BackgroundFit.fitWidth => 'Fit width',
       BackgroundFit.fitHeight => 'Fit height',
       BackgroundFit.none => 'Original size',
+    };
+  }
+
+  String _outlineColorModeLabel(OutlineColorMode mode) {
+    return switch (mode) {
+      OutlineColorMode.subtle => 'Subtle',
+      OutlineColorMode.outline => 'Border',
+      OutlineColorMode.accent => 'Accent',
+      OutlineColorMode.tertiary => 'Tertiary',
+      OutlineColorMode.contrast => 'Contrast',
+      OutlineColorMode.custom => 'Custom',
     };
   }
 
@@ -423,10 +422,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
         _settings.showsBackgroundInSurrounding;
 
     return [
-      BackgroundPreviewCard(
-        imageBytes: _backgroundPreviewBytes,
-        settings: _settings,
-      ),
+      BackgroundPreviewCard(settings: _settings),
       const SizedBox(height: AppSpacing.md),
       Text('Layout', style: textTheme.titleSmall),
       SwitchListTile(
@@ -434,6 +430,22 @@ class _SettingsDialogState extends State<SettingsDialog> {
         value: _settings.fullscreen,
         onChanged: (value) {
           _update(_settings.copyWith(fullscreen: value));
+        },
+      ),
+      SwitchListTile(
+        title: const Text('Ignore bottom safe area'),
+        subtitle: const Text('Extend drawing surface under the gesture bar'),
+        value: _settings.ignoreBottomSafeArea,
+        onChanged: (value) {
+          _update(_settings.copyWith(ignoreBottomSafeArea: value));
+        },
+      ),
+      SwitchListTile(
+        title: const Text('Require double swipe to exit'),
+        subtitle: const Text('Defer system edge gestures'),
+        value: _settings.deferSystemGestures,
+        onChanged: (value) {
+          _update(_settings.copyWith(deferSystemGestures: value));
         },
       ),
       SwitchListTile(
@@ -591,10 +603,7 @@ class _SettingsDialogState extends State<SettingsDialog> {
 
   List<Widget> _buildCanvasTab(TextTheme textTheme, ColorScheme colorScheme) {
     return [
-      ReticlePreviewCard(
-        settings: _settings,
-        backgroundBytes: _backgroundPreviewBytes,
-      ),
+      ReticlePreviewCard(settings: _settings),
       const SizedBox(height: AppSpacing.md),
       Text('Surface', style: textTheme.titleSmall),
       SwitchListTile(
@@ -665,6 +674,55 @@ class _SettingsDialogState extends State<SettingsDialog> {
         },
       ),
       if (_settings.showAreaOutline) ...[
+        const SizedBox(height: AppSpacing.sm),
+        DropdownButtonFormField<OutlineColorMode>(
+          key: ValueKey(_settings.outlineColorMode),
+          initialValue: _settings.outlineColorMode,
+          decoration: const InputDecoration(labelText: 'Outline color'),
+          items: OutlineColorMode.values
+              .map(
+                (mode) => DropdownMenuItem(
+                  value: mode,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.circle,
+                        color: resolveOutlineColor(
+                          colorScheme,
+                          _settings.copyWith(outlineColorMode: mode),
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.md),
+                      Text(_outlineColorModeLabel(mode)),
+                    ],
+                  ),
+                ),
+              )
+              .toList(),
+          onChanged: (value) {
+            if (value != null) {
+              _update(_settings.copyWith(outlineColorMode: value));
+            }
+          },
+        ),
+        if (_settings.outlineColorMode == OutlineColorMode.custom) ...[
+          const SizedBox(height: AppSpacing.sm),
+          _buildColorTile(
+            title: 'Custom outline color',
+            color: _settings.outlineCustomColor,
+            onChoose: () => _pickColor(
+              title: 'Choose outline color',
+              initialColor: _settings.outlineCustomColor,
+              onPicked: (color) => _update(
+                _settings.copyWith(
+                  outlineColorMode: OutlineColorMode.custom,
+                  outlineCustomColorValue: color.toARGB32(),
+                ),
+              ),
+            ),
+          ),
+        ],
         const SizedBox(height: AppSpacing.md),
         Text(
           'Outline width (${_settings.outlineWidth.toStringAsFixed(1)})',

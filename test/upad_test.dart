@@ -5,10 +5,12 @@ import 'dart:typed_data';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:upad/main.dart';
 import 'package:upad/models/upad_settings.dart';
 import 'package:upad/protocol/upad_protocol.dart';
 import 'package:upad/services/host_server.dart';
+import 'package:upad/services/image_store_io.dart';
 import 'package:upad/theme/theme_builder.dart';
 import 'package:upad/widgets/background_layer.dart';
 import 'package:upad/widgets/color_picker_dialog.dart';
@@ -17,6 +19,22 @@ import 'package:upad/widgets/settings_previews.dart';
 import 'package:upad/widgets/viewport_aligned.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory tempDir;
+
+  setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    tempDir = Directory.systemTemp.createTempSync('upad_test_');
+    setImageStoreDirectoryForTest(tempDir);
+  });
+
+  tearDown(() {
+    setImageStoreDirectoryForTest(null);
+    if (tempDir.existsSync()) {
+      tempDir.deleteSync(recursive: true);
+    }
+  });
+
   test('protocol encodes pencil report with exact length and fields', () {
     const report = PencilReportData(
       seq: 7,
@@ -108,7 +126,9 @@ void main() {
   testWidgets('header, connection popup, settings popup, and palm rejection', (
     tester,
   ) async {
-    await tester.pumpWidget(const UpadApp(autoStartServer: false));
+    await tester.pumpWidget(
+      const UpadApp(autoStartServer: false, persistSettings: false),
+    );
     await tester.pump();
 
     expect(find.text('uPad'), findsOneWidget);
@@ -314,15 +334,18 @@ void main() {
   ) async {
     const samplePngBase64 =
         'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
-    const settings = UpadSettings(
+    final settings = UpadSettings(
       themePreference: AppThemePreference.dark,
+      fullscreen: true,
+      ignoreBottomSafeArea: true,
+      deferSystemGestures: true,
       showAppTitle: false,
       outerSpacing: OuterSpacing.compact,
       cornerRadius: 24.0,
       oledDark: true,
       schemeVariant: DynamicSchemeVariant.expressive,
       colorSource: ColorSourceMode.backdrop,
-      backgroundImageBase64: samplePngBase64,
+      backgroundImageBytes: base64Decode(samplePngBase64),
       backgroundPlacement: BackgroundPlacement.both,
       drawingBlur: 6.0,
       drawingDim: 0.4,
@@ -332,6 +355,7 @@ void main() {
       surroundingOpacity: 0.9,
       canvasSurfaceMode: CanvasSurfaceMode.tinted,
       canvasGridStyle: CanvasGridStyle.dots,
+      outlineColorMode: OutlineColorMode.accent,
       outlineWidth: 2.5,
       reticleStyle: ReticleStyle.laserPointer,
       reticleSize: ReticleSize.large,
@@ -341,7 +365,11 @@ void main() {
     );
 
     await tester.pumpWidget(
-      const UpadApp(initialSettings: settings, autoStartServer: false),
+      UpadApp(
+        initialSettings: settings,
+        autoStartServer: false,
+        persistSettings: false,
+      ),
     );
     await tester.pump();
 
@@ -373,12 +401,17 @@ void main() {
     await tester.tap(find.text('Backdrop').first);
     await tester.pumpAndSettle();
     expect(find.byType(BackgroundPreviewCard), findsOneWidget);
+    expect(find.text('Ignore bottom safe area'), findsOneWidget);
+    expect(find.text('Require double swipe to exit'), findsOneWidget);
     expect(find.text('Drawing area image'), findsOneWidget);
     expect(find.text('Surrounding area image'), findsOneWidget);
 
     await tester.tap(find.text('Canvas'));
     await tester.pumpAndSettle();
     expect(find.byType(ReticlePreviewCard), findsOneWidget);
+    await tester.ensureVisible(find.text('Outline color'));
+    await tester.pumpAndSettle();
+    expect(find.text('Outline color'), findsOneWidget);
     await tester.ensureVisible(find.text('Reticle style'));
     await tester.pumpAndSettle();
     expect(find.text('Reticle style'), findsOneWidget);
@@ -400,5 +433,72 @@ void main() {
     expect(find.text('Hover'), findsOneWidget);
 
     await tester.pump(const Duration(seconds: 6));
+  });
+
+  test('settings and background image persist atomically across reloads', () async {
+    const samplePngBase64 =
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    final imageBytes = base64Decode(samplePngBase64);
+    final saved = UpadSettings(
+      fullscreen: true,
+      ignoreBottomSafeArea: true,
+      deferSystemGestures: true,
+      appTitle: 'Sketch',
+      backgroundImageBytes: imageBytes,
+      backgroundPlacement: BackgroundPlacement.both,
+      outlineColorMode: OutlineColorMode.custom,
+      outlineCustomColorValue: 0xFF00BCD4,
+      oledDark: true,
+    );
+    await saved.save();
+
+    final restored = await UpadSettings.load();
+    expect(restored.fullscreen, isTrue);
+    expect(restored.ignoreBottomSafeArea, isTrue);
+    expect(restored.deferSystemGestures, isTrue);
+    expect(restored.appTitle, 'Sketch');
+    expect(restored.backgroundImageBytes, imageBytes);
+    expect(restored.backgroundPlacement, BackgroundPlacement.both);
+    expect(restored.outlineColorMode, OutlineColorMode.custom);
+    expect(restored.outlineCustomColorValue, 0xFF00BCD4);
+    expect(restored.oledDark, isTrue);
+  });
+
+  testWidgets('ignore bottom safe area removes bottom padding when enabled', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MediaQuery(
+        data: MediaQueryData(
+          size: Size(800, 600),
+          padding: EdgeInsets.only(bottom: 24),
+        ),
+        child: UpadApp(
+          key: ValueKey('safe-on'),
+          initialSettings: UpadSettings(ignoreBottomSafeArea: false),
+          autoStartServer: false,
+        ),
+      ),
+    );
+    await tester.pump();
+    final safeRect = tester.getRect(find.byType(DrawingArea));
+    expect(600.0 - safeRect.bottom, closeTo(40.0, 0.01));
+
+    await tester.pumpWidget(
+      const MediaQuery(
+        data: MediaQueryData(
+          size: Size(800, 600),
+          padding: EdgeInsets.only(bottom: 24),
+        ),
+        child: UpadApp(
+          key: ValueKey('safe-off'),
+          initialSettings: UpadSettings(ignoreBottomSafeArea: true),
+          autoStartServer: false,
+        ),
+      ),
+    );
+    await tester.pump();
+    final fullBottomRect = tester.getRect(find.byType(DrawingArea));
+    expect(600.0 - fullBottomRect.bottom, closeTo(16.0, 0.01));
   });
 }

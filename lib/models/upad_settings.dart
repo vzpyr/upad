@@ -1,9 +1,10 @@
 import 'dart:convert';
-import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../services/image_store.dart';
 import '../theme/app_tokens.dart';
 
 enum PencilGestureAction { disabled, toggleEraser, penButton1, penButton2 }
@@ -23,6 +24,8 @@ enum BackgroundFit { cover, contain, fill, fitWidth, fitHeight, none }
 enum CanvasSurfaceMode { theme, tinted, custom }
 
 enum CanvasGridStyle { none, dots, lines }
+
+enum OutlineColorMode { subtle, outline, accent, tertiary, contrast, custom }
 
 enum ReticleStyle {
   standard,
@@ -62,12 +65,35 @@ const List<ColorPreset> kMaterialColorPresets = [
   ColorPreset('Blue grey', Color(0xFF607D8B)),
 ];
 
+T _enumByIndex<T extends Enum>(List<T> values, Object? raw, T fallback) {
+  if (raw is int && raw >= 0 && raw < values.length) {
+    return values[raw];
+  }
+  return fallback;
+}
+
+double _clampDouble(Object? raw, double fallback, double min, double max) {
+  if (raw is num) {
+    return raw.toDouble().clamp(min, max);
+  }
+  return fallback;
+}
+
+int _intOr(Object? raw, int fallback) => raw is int ? raw : fallback;
+
+bool _boolOr(Object? raw, bool fallback) => raw is bool ? raw : fallback;
+
+String _stringOr(Object? raw, String fallback) =>
+    raw is String ? raw : fallback;
+
 class UpadSettings {
   const UpadSettings({
     this.port = 49200,
     this.allowNetwork = false,
     this.themePreference = AppThemePreference.system,
     this.fullscreen = false,
+    this.ignoreBottomSafeArea = false,
+    this.deferSystemGestures = false,
     this.showAppTitle = true,
     this.appTitle = 'uPad',
     this.outerSpacing = OuterSpacing.standard,
@@ -76,7 +102,7 @@ class UpadSettings {
     this.schemeVariant = DynamicSchemeVariant.tonalSpot,
     this.colorSource = ColorSourceMode.preset,
     this.seedColorValue = 0xFF3F51B5,
-    this.backgroundImageBase64,
+    this.backgroundImageBytes,
     this.backgroundPlacement = BackgroundPlacement.drawingArea,
     this.backgroundFit = BackgroundFit.cover,
     this.drawingBlur = 0.0,
@@ -96,6 +122,8 @@ class UpadSettings {
     this.pressureCurve = PressureCurve.linear,
     this.fillDrawingArea = false,
     this.showAreaOutline = true,
+    this.outlineColorMode = OutlineColorMode.subtle,
+    this.outlineCustomColorValue = 0xFF3F51B5,
     this.outlineWidth = 1.5,
     this.showCursorReticle = true,
     this.reticleStyle = ReticleStyle.standard,
@@ -110,6 +138,8 @@ class UpadSettings {
   final bool allowNetwork;
   final AppThemePreference themePreference;
   final bool fullscreen;
+  final bool ignoreBottomSafeArea;
+  final bool deferSystemGestures;
   final bool showAppTitle;
   final String appTitle;
   final OuterSpacing outerSpacing;
@@ -118,7 +148,7 @@ class UpadSettings {
   final DynamicSchemeVariant schemeVariant;
   final ColorSourceMode colorSource;
   final int seedColorValue;
-  final String? backgroundImageBase64;
+  final Uint8List? backgroundImageBytes;
   final BackgroundPlacement backgroundPlacement;
   final BackgroundFit backgroundFit;
   final double drawingBlur;
@@ -138,6 +168,8 @@ class UpadSettings {
   final PressureCurve pressureCurve;
   final bool fillDrawingArea;
   final bool showAreaOutline;
+  final OutlineColorMode outlineColorMode;
+  final int outlineCustomColorValue;
   final double outlineWidth;
   final bool showCursorReticle;
   final ReticleStyle reticleStyle;
@@ -149,6 +181,7 @@ class UpadSettings {
 
   Color get seedColor => Color(seedColorValue);
   Color get canvasCustomColor => Color(canvasCustomColorValue);
+  Color get outlineCustomColor => Color(outlineCustomColorValue);
   Color get reticleCustomColor => Color(reticleCustomColorValue);
 
   double get outerSpacingValue => switch (outerSpacing) {
@@ -158,7 +191,7 @@ class UpadSettings {
   };
 
   bool get hasBackgroundImage =>
-      backgroundImageBase64 != null && backgroundImageBase64!.isNotEmpty;
+      backgroundImageBytes != null && backgroundImageBytes!.isNotEmpty;
 
   bool get showsBackgroundInDrawingArea =>
       hasBackgroundImage &&
@@ -169,18 +202,6 @@ class UpadSettings {
       hasBackgroundImage &&
       (backgroundPlacement == BackgroundPlacement.surrounding ||
           backgroundPlacement == BackgroundPlacement.both);
-
-  Uint8List? decodeBackgroundBytes() {
-    final encoded = backgroundImageBase64;
-    if (encoded == null || encoded.isEmpty) {
-      return null;
-    }
-    try {
-      return base64Decode(encoded);
-    } catch (_) {
-      return null;
-    }
-  }
 
   BoxFit get boxFit => switch (backgroundFit) {
     BackgroundFit.cover => BoxFit.cover,
@@ -211,6 +232,8 @@ class UpadSettings {
     bool? allowNetwork,
     AppThemePreference? themePreference,
     bool? fullscreen,
+    bool? ignoreBottomSafeArea,
+    bool? deferSystemGestures,
     bool? showAppTitle,
     String? appTitle,
     OuterSpacing? outerSpacing,
@@ -219,7 +242,7 @@ class UpadSettings {
     DynamicSchemeVariant? schemeVariant,
     ColorSourceMode? colorSource,
     int? seedColorValue,
-    String? backgroundImageBase64,
+    Uint8List? backgroundImageBytes,
     bool clearBackgroundImage = false,
     BackgroundPlacement? backgroundPlacement,
     BackgroundFit? backgroundFit,
@@ -240,6 +263,8 @@ class UpadSettings {
     PressureCurve? pressureCurve,
     bool? fillDrawingArea,
     bool? showAreaOutline,
+    OutlineColorMode? outlineColorMode,
+    int? outlineCustomColorValue,
     double? outlineWidth,
     bool? showCursorReticle,
     ReticleStyle? reticleStyle,
@@ -254,6 +279,8 @@ class UpadSettings {
       allowNetwork: allowNetwork ?? this.allowNetwork,
       themePreference: themePreference ?? this.themePreference,
       fullscreen: fullscreen ?? this.fullscreen,
+      ignoreBottomSafeArea: ignoreBottomSafeArea ?? this.ignoreBottomSafeArea,
+      deferSystemGestures: deferSystemGestures ?? this.deferSystemGestures,
       showAppTitle: showAppTitle ?? this.showAppTitle,
       appTitle: appTitle ?? this.appTitle,
       outerSpacing: outerSpacing ?? this.outerSpacing,
@@ -262,9 +289,9 @@ class UpadSettings {
       schemeVariant: schemeVariant ?? this.schemeVariant,
       colorSource: colorSource ?? this.colorSource,
       seedColorValue: seedColorValue ?? this.seedColorValue,
-      backgroundImageBase64: clearBackgroundImage
+      backgroundImageBytes: clearBackgroundImage
           ? null
-          : (backgroundImageBase64 ?? this.backgroundImageBase64),
+          : (backgroundImageBytes ?? this.backgroundImageBytes),
       backgroundPlacement: backgroundPlacement ?? this.backgroundPlacement,
       backgroundFit: backgroundFit ?? this.backgroundFit,
       drawingBlur: drawingBlur ?? this.drawingBlur,
@@ -285,6 +312,9 @@ class UpadSettings {
       pressureCurve: pressureCurve ?? this.pressureCurve,
       fillDrawingArea: fillDrawingArea ?? this.fillDrawingArea,
       showAreaOutline: showAreaOutline ?? this.showAreaOutline,
+      outlineColorMode: outlineColorMode ?? this.outlineColorMode,
+      outlineCustomColorValue:
+          outlineCustomColorValue ?? this.outlineCustomColorValue,
       outlineWidth: outlineWidth ?? this.outlineWidth,
       showCursorReticle: showCursorReticle ?? this.showCursorReticle,
       reticleStyle: reticleStyle ?? this.reticleStyle,
@@ -297,203 +327,226 @@ class UpadSettings {
     );
   }
 
-  static Future<UpadSettings> load() async {
-    final prefs = await SharedPreferences.getInstance();
+  Map<String, Object?> toJson() => {
+    'port': port,
+    'allowNetwork': allowNetwork,
+    'themePreference': themePreference.index,
+    'fullscreen': fullscreen,
+    'ignoreBottomSafeArea': ignoreBottomSafeArea,
+    'deferSystemGestures': deferSystemGestures,
+    'showAppTitle': showAppTitle,
+    'appTitle': appTitle,
+    'outerSpacing': outerSpacing.index,
+    'cornerRadius': cornerRadius,
+    'oledDark': oledDark,
+    'schemeVariant': schemeVariant.index,
+    'colorSource': colorSource.index,
+    'seedColorValue': seedColorValue,
+    'backgroundPlacement': backgroundPlacement.index,
+    'backgroundFit': backgroundFit.index,
+    'drawingBlur': drawingBlur,
+    'drawingDim': drawingDim,
+    'drawingOpacity': drawingOpacity,
+    'surroundingBlur': surroundingBlur,
+    'surroundingDim': surroundingDim,
+    'surroundingOpacity': surroundingOpacity,
+    'canvasSurfaceMode': canvasSurfaceMode.index,
+    'canvasCustomColorValue': canvasCustomColorValue,
+    'canvasGridStyle': canvasGridStyle.index,
+    'doubleTapAction': doubleTapAction.index,
+    'squeezeAction': squeezeAction.index,
+    'transmitHover': transmitHover,
+    'transmitTilt': transmitTilt,
+    'transmitRoll': transmitRoll,
+    'pressureCurve': pressureCurve.index,
+    'fillDrawingArea': fillDrawingArea,
+    'showAreaOutline': showAreaOutline,
+    'outlineColorMode': outlineColorMode.index,
+    'outlineCustomColorValue': outlineCustomColorValue,
+    'outlineWidth': outlineWidth,
+    'showCursorReticle': showCursorReticle,
+    'reticleStyle': reticleStyle.index,
+    'reticleSize': reticleSize.index,
+    'reticleColorMode': reticleColorMode.index,
+    'reticleCustomColorValue': reticleCustomColorValue,
+    'reticleOpacity': reticleOpacity,
+    'keepScreenAwake': keepScreenAwake,
+  };
+
+  factory UpadSettings.fromJson(
+    Map<String, Object?> map, {
+    Uint8List? backgroundImageBytes,
+  }) {
     return UpadSettings(
-      port: prefs.getInt(_keyPort) ?? 49200,
-      allowNetwork: prefs.getBool(_keyAllowNetwork) ?? false,
-      themePreference:
-          AppThemePreference.values[(prefs.getInt(_keyTheme) ?? 0).clamp(
-            0,
-            AppThemePreference.values.length - 1,
-          )],
-      fullscreen: prefs.getBool(_keyFullscreen) ?? false,
-      showAppTitle: prefs.getBool(_keyShowAppTitle) ?? true,
-      appTitle: prefs.getString(_keyAppTitle) ?? 'uPad',
-      outerSpacing:
-          OuterSpacing.values[(prefs.getInt(_keyOuterSpacing) ??
-                  OuterSpacing.standard.index)
-              .clamp(0, OuterSpacing.values.length - 1)],
-      cornerRadius: (prefs.getDouble(_keyCornerRadius) ?? 12.0).clamp(
-        0.0,
-        32.0,
+      port: _intOr(map['port'], 49200).clamp(1024, 65535),
+      allowNetwork: _boolOr(map['allowNetwork'], false),
+      themePreference: _enumByIndex(
+        AppThemePreference.values,
+        map['themePreference'],
+        AppThemePreference.system,
       ),
-      oledDark: prefs.getBool(_keyOledDark) ?? false,
-      schemeVariant:
-          DynamicSchemeVariant.values[(prefs.getInt(_keySchemeVariant) ?? 0)
-              .clamp(0, DynamicSchemeVariant.values.length - 1)],
-      colorSource:
-          ColorSourceMode.values[(prefs.getInt(_keyColorSource) ?? 0).clamp(
-            0,
-            ColorSourceMode.values.length - 1,
-          )],
-      seedColorValue: prefs.getInt(_keySeedColor) ?? 0xFF3F51B5,
-      backgroundImageBase64: prefs.getString(_keyBackgroundImage),
-      backgroundPlacement:
-          BackgroundPlacement.values[(prefs.getInt(_keyBackgroundPlacement) ??
-                  BackgroundPlacement.drawingArea.index)
-              .clamp(0, BackgroundPlacement.values.length - 1)],
-      backgroundFit:
-          BackgroundFit.values[(prefs.getInt(_keyBackgroundFit) ?? 0).clamp(
-            0,
-            BackgroundFit.values.length - 1,
-          )],
-      drawingBlur: (prefs.getDouble(_keyDrawingBlur) ?? 0.0).clamp(0.0, 32.0),
-      drawingDim: (prefs.getDouble(_keyDrawingDim) ?? 0.0).clamp(0.0, 0.85),
-      drawingOpacity: (prefs.getDouble(_keyDrawingOpacity) ?? 1.0).clamp(
+      fullscreen: _boolOr(map['fullscreen'], false),
+      ignoreBottomSafeArea: _boolOr(map['ignoreBottomSafeArea'], false),
+      deferSystemGestures: _boolOr(map['deferSystemGestures'], false),
+      showAppTitle: _boolOr(map['showAppTitle'], true),
+      appTitle: _stringOr(map['appTitle'], 'uPad'),
+      outerSpacing: _enumByIndex(
+        OuterSpacing.values,
+        map['outerSpacing'],
+        OuterSpacing.standard,
+      ),
+      cornerRadius: _clampDouble(map['cornerRadius'], 12.0, 0.0, 32.0),
+      oledDark: _boolOr(map['oledDark'], false),
+      schemeVariant: _enumByIndex(
+        DynamicSchemeVariant.values,
+        map['schemeVariant'],
+        DynamicSchemeVariant.tonalSpot,
+      ),
+      colorSource: _enumByIndex(
+        ColorSourceMode.values,
+        map['colorSource'],
+        ColorSourceMode.preset,
+      ),
+      seedColorValue: _intOr(map['seedColorValue'], 0xFF3F51B5),
+      backgroundImageBytes: backgroundImageBytes,
+      backgroundPlacement: _enumByIndex(
+        BackgroundPlacement.values,
+        map['backgroundPlacement'],
+        BackgroundPlacement.drawingArea,
+      ),
+      backgroundFit: _enumByIndex(
+        BackgroundFit.values,
+        map['backgroundFit'],
+        BackgroundFit.cover,
+      ),
+      drawingBlur: _clampDouble(map['drawingBlur'], 0.0, 0.0, 32.0),
+      drawingDim: _clampDouble(map['drawingDim'], 0.0, 0.0, 0.85),
+      drawingOpacity: _clampDouble(map['drawingOpacity'], 1.0, 0.15, 1.0),
+      surroundingBlur: _clampDouble(map['surroundingBlur'], 0.0, 0.0, 32.0),
+      surroundingDim: _clampDouble(map['surroundingDim'], 0.0, 0.0, 0.85),
+      surroundingOpacity: _clampDouble(
+        map['surroundingOpacity'],
+        1.0,
         0.15,
         1.0,
       ),
-      surroundingBlur: (prefs.getDouble(_keySurroundingBlur) ?? 0.0).clamp(
-        0.0,
-        32.0,
+      canvasSurfaceMode: _enumByIndex(
+        CanvasSurfaceMode.values,
+        map['canvasSurfaceMode'],
+        CanvasSurfaceMode.theme,
       ),
-      surroundingDim: (prefs.getDouble(_keySurroundingDim) ?? 0.0).clamp(
-        0.0,
-        0.85,
+      canvasCustomColorValue: _intOr(map['canvasCustomColorValue'], 0xFF1C1B1F),
+      canvasGridStyle: _enumByIndex(
+        CanvasGridStyle.values,
+        map['canvasGridStyle'],
+        CanvasGridStyle.none,
       ),
-      surroundingOpacity: (prefs.getDouble(_keySurroundingOpacity) ?? 1.0)
-          .clamp(0.15, 1.0),
-      canvasSurfaceMode:
-          CanvasSurfaceMode.values[(prefs.getInt(_keyCanvasSurfaceMode) ?? 0)
-              .clamp(0, CanvasSurfaceMode.values.length - 1)],
-      canvasCustomColorValue: prefs.getInt(_keyCanvasCustomColor) ?? 0xFF1C1B1F,
-      canvasGridStyle:
-          CanvasGridStyle.values[(prefs.getInt(_keyCanvasGridStyle) ?? 0).clamp(
-            0,
-            CanvasGridStyle.values.length - 1,
-          )],
-      doubleTapAction:
-          PencilGestureAction.values[(prefs.getInt(_keyDoubleTap) ?? 1).clamp(
-            0,
-            PencilGestureAction.values.length - 1,
-          )],
-      squeezeAction:
-          PencilGestureAction.values[(prefs.getInt(_keySqueeze) ?? 2).clamp(
-            0,
-            PencilGestureAction.values.length - 1,
-          )],
-      transmitHover: prefs.getBool(_keyHover) ?? true,
-      transmitTilt: prefs.getBool(_keyTilt) ?? true,
-      transmitRoll: prefs.getBool(_keyRoll) ?? true,
-      pressureCurve:
-          PressureCurve.values[(prefs.getInt(_keyPressureCurve) ?? 0).clamp(
-            0,
-            PressureCurve.values.length - 1,
-          )],
-      fillDrawingArea: prefs.getBool(_keyFillArea) ?? false,
-      showAreaOutline: prefs.getBool(_keyAreaOutline) ?? true,
-      outlineWidth: (prefs.getDouble(_keyOutlineWidth) ?? 1.5).clamp(1.0, 4.0),
-      showCursorReticle: prefs.getBool(_keyReticle) ?? true,
-      reticleStyle:
-          ReticleStyle.values[(prefs.getInt(_keyReticleStyle) ?? 0).clamp(
-            0,
-            ReticleStyle.values.length - 1,
-          )],
-      reticleSize:
-          ReticleSize.values[(prefs.getInt(_keyReticleSize) ?? 1).clamp(
-            0,
-            ReticleSize.values.length - 1,
-          )],
-      reticleColorMode:
-          ReticleColorMode.values[(prefs.getInt(_keyReticleColorMode) ?? 0)
-              .clamp(0, ReticleColorMode.values.length - 1)],
-      reticleCustomColorValue:
-          prefs.getInt(_keyReticleCustomColor) ?? 0xFFFF3B30,
-      reticleOpacity: (prefs.getDouble(_keyReticleOpacity) ?? 1.0).clamp(
-        0.25,
-        1.0,
+      doubleTapAction: _enumByIndex(
+        PencilGestureAction.values,
+        map['doubleTapAction'],
+        PencilGestureAction.toggleEraser,
       ),
-      keepScreenAwake: prefs.getBool(_keyKeepAwake) ?? true,
+      squeezeAction: _enumByIndex(
+        PencilGestureAction.values,
+        map['squeezeAction'],
+        PencilGestureAction.penButton1,
+      ),
+      transmitHover: _boolOr(map['transmitHover'], true),
+      transmitTilt: _boolOr(map['transmitTilt'], true),
+      transmitRoll: _boolOr(map['transmitRoll'], true),
+      pressureCurve: _enumByIndex(
+        PressureCurve.values,
+        map['pressureCurve'],
+        PressureCurve.linear,
+      ),
+      fillDrawingArea: _boolOr(map['fillDrawingArea'], false),
+      showAreaOutline: _boolOr(map['showAreaOutline'], true),
+      outlineColorMode: _enumByIndex(
+        OutlineColorMode.values,
+        map['outlineColorMode'],
+        OutlineColorMode.subtle,
+      ),
+      outlineCustomColorValue: _intOr(
+        map['outlineCustomColorValue'],
+        0xFF3F51B5,
+      ),
+      outlineWidth: _clampDouble(map['outlineWidth'], 1.5, 1.0, 4.0),
+      showCursorReticle: _boolOr(map['showCursorReticle'], true),
+      reticleStyle: _enumByIndex(
+        ReticleStyle.values,
+        map['reticleStyle'],
+        ReticleStyle.standard,
+      ),
+      reticleSize: _enumByIndex(
+        ReticleSize.values,
+        map['reticleSize'],
+        ReticleSize.medium,
+      ),
+      reticleColorMode: _enumByIndex(
+        ReticleColorMode.values,
+        map['reticleColorMode'],
+        ReticleColorMode.accent,
+      ),
+      reticleCustomColorValue: _intOr(
+        map['reticleCustomColorValue'],
+        0xFFFF3B30,
+      ),
+      reticleOpacity: _clampDouble(map['reticleOpacity'], 1.0, 0.25, 1.0),
+      keepScreenAwake: _boolOr(map['keepScreenAwake'], true),
     );
   }
 
-  Future<void> save() async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setInt(_keyPort, port);
-    await prefs.setBool(_keyAllowNetwork, allowNetwork);
-    await prefs.setInt(_keyTheme, themePreference.index);
-    await prefs.setBool(_keyFullscreen, fullscreen);
-    await prefs.setBool(_keyShowAppTitle, showAppTitle);
-    await prefs.setString(_keyAppTitle, appTitle);
-    await prefs.setInt(_keyOuterSpacing, outerSpacing.index);
-    await prefs.setDouble(_keyCornerRadius, cornerRadius);
-    await prefs.setBool(_keyOledDark, oledDark);
-    await prefs.setInt(_keySchemeVariant, schemeVariant.index);
-    await prefs.setInt(_keyColorSource, colorSource.index);
-    await prefs.setInt(_keySeedColor, seedColorValue);
-    if (backgroundImageBase64 != null) {
-      await prefs.setString(_keyBackgroundImage, backgroundImageBase64!);
-    } else {
-      await prefs.remove(_keyBackgroundImage);
+  static Future<void> _saveQueue = Future<void>.value();
+  static Uint8List? _lastSavedImage;
+  static bool _imageSynced = false;
+
+  static Future<UpadSettings> load() async {
+    final prefsFuture = SharedPreferences.getInstance();
+    final imageFuture = loadBackgroundImage();
+    final prefs = await prefsFuture;
+    final imageBytes = await imageFuture;
+    _lastSavedImage = imageBytes;
+    _imageSynced = true;
+
+    final raw = prefs.getString(_keySettingsJson);
+    if (raw == null) {
+      if (prefs.getKeys().isNotEmpty) {
+        await prefs.clear();
+      }
+      return UpadSettings(backgroundImageBytes: imageBytes);
     }
-    await prefs.setInt(_keyBackgroundPlacement, backgroundPlacement.index);
-    await prefs.setInt(_keyBackgroundFit, backgroundFit.index);
-    await prefs.setDouble(_keyDrawingBlur, drawingBlur);
-    await prefs.setDouble(_keyDrawingDim, drawingDim);
-    await prefs.setDouble(_keyDrawingOpacity, drawingOpacity);
-    await prefs.setDouble(_keySurroundingBlur, surroundingBlur);
-    await prefs.setDouble(_keySurroundingDim, surroundingDim);
-    await prefs.setDouble(_keySurroundingOpacity, surroundingOpacity);
-    await prefs.setInt(_keyCanvasSurfaceMode, canvasSurfaceMode.index);
-    await prefs.setInt(_keyCanvasCustomColor, canvasCustomColorValue);
-    await prefs.setInt(_keyCanvasGridStyle, canvasGridStyle.index);
-    await prefs.setInt(_keyDoubleTap, doubleTapAction.index);
-    await prefs.setInt(_keySqueeze, squeezeAction.index);
-    await prefs.setBool(_keyHover, transmitHover);
-    await prefs.setBool(_keyTilt, transmitTilt);
-    await prefs.setBool(_keyRoll, transmitRoll);
-    await prefs.setInt(_keyPressureCurve, pressureCurve.index);
-    await prefs.setBool(_keyFillArea, fillDrawingArea);
-    await prefs.setBool(_keyAreaOutline, showAreaOutline);
-    await prefs.setDouble(_keyOutlineWidth, outlineWidth);
-    await prefs.setBool(_keyReticle, showCursorReticle);
-    await prefs.setInt(_keyReticleStyle, reticleStyle.index);
-    await prefs.setInt(_keyReticleSize, reticleSize.index);
-    await prefs.setInt(_keyReticleColorMode, reticleColorMode.index);
-    await prefs.setInt(_keyReticleCustomColor, reticleCustomColorValue);
-    await prefs.setDouble(_keyReticleOpacity, reticleOpacity);
-    await prefs.setBool(_keyKeepAwake, keepScreenAwake);
+
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map<String, Object?>) {
+        return UpadSettings.fromJson(decoded, backgroundImageBytes: imageBytes);
+      }
+      if (decoded is Map) {
+        return UpadSettings.fromJson(
+          decoded.map((k, v) => MapEntry(k.toString(), v)),
+          backgroundImageBytes: imageBytes,
+        );
+      }
+    } catch (_) {}
+    return UpadSettings(backgroundImageBytes: imageBytes);
   }
 
-  static const _keyPort = 'upad_port';
-  static const _keyAllowNetwork = 'upad_allow_network';
-  static const _keyTheme = 'upad_theme';
-  static const _keyFullscreen = 'upad_fullscreen';
-  static const _keyShowAppTitle = 'upad_show_app_title';
-  static const _keyAppTitle = 'upad_app_title';
-  static const _keyOuterSpacing = 'upad_outer_spacing';
-  static const _keyCornerRadius = 'upad_corner_radius';
-  static const _keyOledDark = 'upad_oled_dark';
-  static const _keySchemeVariant = 'upad_scheme_variant';
-  static const _keyColorSource = 'upad_color_source';
-  static const _keySeedColor = 'upad_seed_color';
-  static const _keyBackgroundImage = 'upad_background_image';
-  static const _keyBackgroundPlacement = 'upad_background_placement';
-  static const _keyBackgroundFit = 'upad_background_fit';
-  static const _keyDrawingBlur = 'upad_drawing_blur';
-  static const _keyDrawingDim = 'upad_drawing_dim';
-  static const _keyDrawingOpacity = 'upad_drawing_opacity';
-  static const _keySurroundingBlur = 'upad_surrounding_blur';
-  static const _keySurroundingDim = 'upad_surrounding_dim';
-  static const _keySurroundingOpacity = 'upad_surrounding_opacity';
-  static const _keyCanvasSurfaceMode = 'upad_canvas_surface_mode';
-  static const _keyCanvasCustomColor = 'upad_canvas_custom_color';
-  static const _keyCanvasGridStyle = 'upad_canvas_grid_style';
-  static const _keyDoubleTap = 'upad_double_tap';
-  static const _keySqueeze = 'upad_squeeze';
-  static const _keyHover = 'upad_hover';
-  static const _keyTilt = 'upad_tilt';
-  static const _keyRoll = 'upad_roll';
-  static const _keyPressureCurve = 'upad_pressure_curve';
-  static const _keyFillArea = 'upad_fill_area';
-  static const _keyAreaOutline = 'upad_area_outline';
-  static const _keyOutlineWidth = 'upad_outline_width';
-  static const _keyReticle = 'upad_reticle';
-  static const _keyReticleStyle = 'upad_reticle_style';
-  static const _keyReticleSize = 'upad_reticle_size';
-  static const _keyReticleColorMode = 'upad_reticle_color_mode';
-  static const _keyReticleCustomColor = 'upad_reticle_custom_color';
-  static const _keyReticleOpacity = 'upad_reticle_opacity';
-  static const _keyKeepAwake = 'upad_keep_awake';
+  Future<void> save() {
+    final snapshot = this;
+    _saveQueue = _saveQueue.then((_) async {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_keySettingsJson, jsonEncode(snapshot.toJson()));
+        if (!_imageSynced ||
+            !identical(snapshot.backgroundImageBytes, _lastSavedImage)) {
+          await saveBackgroundImage(snapshot.backgroundImageBytes);
+          _lastSavedImage = snapshot.backgroundImageBytes;
+          _imageSynced = true;
+        }
+      } catch (_) {}
+    });
+    return _saveQueue;
+  }
+
+  static const _keySettingsJson = 'upad_settings_json';
 }

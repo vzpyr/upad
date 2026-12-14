@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
@@ -39,7 +38,6 @@ class DrawingArea extends StatefulWidget {
     required this.server,
     required this.bridge,
     required this.liveState,
-    this.backgroundBytes,
     this.viewportKey,
     this.viewportSize = Size.zero,
   });
@@ -48,7 +46,6 @@ class DrawingArea extends StatefulWidget {
   final HostServer server;
   final PencilBridge bridge;
   final PencilLiveState liveState;
-  final Uint8List? backgroundBytes;
   final GlobalKey? viewportKey;
   final Size viewportSize;
 
@@ -355,9 +352,9 @@ class _DrawingAreaState extends State<DrawingArea> {
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
+    final backgroundBytes = widget.settings.backgroundImageBytes;
     final hasDrawingBackground =
-        widget.backgroundBytes != null &&
-        widget.settings.showsBackgroundInDrawingArea;
+        backgroundBytes != null && widget.settings.showsBackgroundInDrawingArea;
 
     final canvasContent = AnimatedBuilder(
       animation: widget.server,
@@ -416,7 +413,7 @@ class _DrawingAreaState extends State<DrawingArea> {
     Widget? backgroundChild;
     if (hasDrawingBackground) {
       final layer = BackgroundLayer(
-        imageBytes: widget.backgroundBytes!,
+        imageBytes: backgroundBytes,
         fit: widget.settings.boxFit,
         blur: widget.settings.drawingBlur,
         dim: widget.settings.drawingDim,
@@ -520,6 +517,9 @@ class _CanvasPainter extends CustomPainter {
             settings.canvasCustomColorValue ||
         oldDelegate.settings.canvasGridStyle != settings.canvasGridStyle ||
         oldDelegate.settings.showAreaOutline != settings.showAreaOutline ||
+        oldDelegate.settings.outlineColorMode != settings.outlineColorMode ||
+        oldDelegate.settings.outlineCustomColorValue !=
+            settings.outlineCustomColorValue ||
         oldDelegate.settings.outlineWidth != settings.outlineWidth ||
         oldDelegate.settings.showCursorReticle != settings.showCursorReticle ||
         oldDelegate.settings.reticleStyle != settings.reticleStyle ||

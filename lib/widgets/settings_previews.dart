@@ -1,5 +1,3 @@
-import 'dart:typed_data';
-
 import 'package:material_ui/material_ui.dart';
 
 import '../models/upad_settings.dart';
@@ -43,19 +41,14 @@ class SchemeTriadPainter extends CustomPainter {
 }
 
 class BackgroundPreviewCard extends StatelessWidget {
-  const BackgroundPreviewCard({
-    super.key,
-    required this.imageBytes,
-    required this.settings,
-  });
+  const BackgroundPreviewCard({super.key, required this.settings});
 
-  final Uint8List? imageBytes;
   final UpadSettings settings;
 
   @override
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
-    final bytes = imageBytes;
+    final bytes = settings.backgroundImageBytes;
     final hasSurrounding =
         bytes != null && settings.showsBackgroundInSurrounding;
     final hasDrawing = bytes != null && settings.showsBackgroundInDrawingArea;
@@ -227,14 +220,9 @@ class _MiniCanvasPainter extends CustomPainter {
 }
 
 class ReticlePreviewCard extends StatefulWidget {
-  const ReticlePreviewCard({
-    super.key,
-    required this.settings,
-    this.backgroundBytes,
-  });
+  const ReticlePreviewCard({super.key, required this.settings});
 
   final UpadSettings settings;
-  final Uint8List? backgroundBytes;
 
   @override
   State<ReticlePreviewCard> createState() => _ReticlePreviewCardState();
@@ -269,9 +257,9 @@ class _ReticlePreviewCardState extends State<ReticlePreviewCard> {
   Widget build(BuildContext context) {
     final colorScheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+    final backgroundBytes = widget.settings.backgroundImageBytes;
     final hasBackground =
-        widget.backgroundBytes != null &&
-        widget.settings.showsBackgroundInDrawingArea;
+        backgroundBytes != null && widget.settings.showsBackgroundInDrawingArea;
 
     return Material(
       type: MaterialType.card,
@@ -297,7 +285,7 @@ class _ReticlePreviewCardState extends State<ReticlePreviewCard> {
               children: [
                 if (hasBackground)
                   BackgroundLayer(
-                    imageBytes: widget.backgroundBytes!,
+                    imageBytes: backgroundBytes,
                     fit: widget.settings.boxFit,
                     blur: widget.settings.drawingBlur,
                     dim: widget.settings.drawingDim,

@@ -16,16 +16,45 @@ import UIKit
   }
 }
 
+@objc(UpadViewController)
+final class UpadViewController: FlutterViewController {
+  override var preferredScreenEdgesDeferringSystemGestures: UIRectEdge {
+    PencilBridge.shared.deferSystemGestures ? .all : []
+  }
+
+  override var prefersStatusBarHidden: Bool {
+    PencilBridge.shared.fullscreenMode ? true : super.prefersStatusBarHidden
+  }
+
+  override var prefersHomeIndicatorAutoHidden: Bool {
+    PencilBridge.shared.fullscreenMode ? true : super.prefersHomeIndicatorAutoHidden
+  }
+
+  override func viewDidAppear(_ animated: Bool) {
+    super.viewDidAppear(animated)
+    applySystemUiPreferences()
+  }
+
+  func applySystemUiPreferences() {
+    setNeedsStatusBarAppearanceUpdate()
+    setNeedsUpdateOfHomeIndicatorAutoHidden()
+    setNeedsUpdateOfScreenEdgesDeferringSystemGestures()
+  }
+}
+
 final class PencilBridge: NSObject, FlutterStreamHandler, UIPencilInteractionDelegate, UIGestureRecognizerDelegate {
   static let shared = PencilBridge()
 
   private var eventSink: FlutterEventSink?
   private var methodChannel: FlutterMethodChannel?
   private var eventChannel: FlutterEventChannel?
+  private weak var attachedController: UpadViewController?
   private weak var attachedView: UIView?
   private var pencilInteraction: UIPencilInteraction?
   private var hoverRecognizer: UIHoverGestureRecognizer?
   private var touchObserver: PencilTouchObserverRecognizer?
+  private(set) var fullscreenMode = false
+  private(set) var deferSystemGestures = false
 
   private override init() {
     super.init()
@@ -43,12 +72,15 @@ final class PencilBridge: NSObject, FlutterStreamHandler, UIPencilInteractionDel
     eventChannel = event
   }
 
-  func attach(to view: UIView?) {
-    guard let view else { return }
+  func attach(to controller: UIViewController?) {
+    attachedController = controller as? UpadViewController
+    attachedController?.applySystemUiPreferences()
+    guard let view = controller?.view else { return }
     if attachedView === view {
       return
     }
     detach()
+    attachedController = controller as? UpadViewController
     attachedView = view
 
     let interaction = UIPencilInteraction()
@@ -115,6 +147,17 @@ final class PencilBridge: NSObject, FlutterStreamHandler, UIPencilInteractionDel
       let enabled = (call.arguments as? Bool) ?? false
       DispatchQueue.main.async {
         UIApplication.shared.isIdleTimerDisabled = enabled
+      }
+      result(nil)
+    case "setSystemUiOptions":
+      let args = call.arguments as? [String: Any]
+      let fullscreen = (args?["fullscreen"] as? Bool) ?? false
+      let deferGestures = (args?["deferSystemGestures"] as? Bool) ?? false
+      DispatchQueue.main.async { [weak self] in
+        guard let self else { return }
+        self.fullscreenMode = fullscreen
+        self.deferSystemGestures = deferGestures
+        self.attachedController?.applySystemUiPreferences()
       }
       result(nil)
     default:

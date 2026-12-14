@@ -24,10 +24,12 @@ class UpadApp extends StatefulWidget {
     super.key,
     this.initialSettings = const UpadSettings(),
     this.autoStartServer = true,
+    this.persistSettings = true,
   });
 
   final UpadSettings initialSettings;
   final bool autoStartServer;
+  final bool persistSettings;
 
   @override
   State<UpadApp> createState() => _UpadAppState();
@@ -38,7 +40,7 @@ class _UpadAppState extends State<UpadApp> {
   late final PencilBridge _bridge;
   late final HostServer _server;
   late final PencilLiveState _liveState;
-  Uint8List? _backgroundBytes;
+  late final AppLifecycleListener _lifecycleListener;
   late ResolvedColorSchemes _resolvedSchemes;
   int _schemeGeneration = 0;
 
@@ -49,14 +51,34 @@ class _UpadAppState extends State<UpadApp> {
     _bridge = PencilBridge();
     _liveState = PencilLiveState();
     _server = HostServer(_settings, 'iPad');
-    _backgroundBytes = _settings.decodeBackgroundBytes();
+    _lifecycleListener = AppLifecycleListener(
+      onResume: () {
+        unawaited(_applySystemUi(_settings));
+      },
+      onPause: () {
+        if (widget.persistSettings) {
+          unawaited(_settings.save());
+        }
+      },
+      onHide: () {
+        if (widget.persistSettings) {
+          unawaited(_settings.save());
+        }
+      },
+    );
     _resolvedSchemes = buildSeedSchemes(_settings);
+    final backgroundBytes = _settings.backgroundImageBytes;
     if (_settings.colorSource == ColorSourceMode.backdrop &&
-        _backgroundBytes != null) {
-      unawaited(_resolveImageSchemes(_settings, _backgroundBytes!));
+        backgroundBytes != null) {
+      unawaited(_resolveImageSchemes(_settings, backgroundBytes));
     }
     if (widget.autoStartServer) {
       unawaited(_initServices());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          unawaited(_applySystemUi(_settings));
+        }
+      });
     }
   }
 
@@ -86,22 +108,31 @@ class _UpadAppState extends State<UpadApp> {
   }
 
   Future<void> _initServices() async {
-    await _applySystemUi(_settings.fullscreen);
+    await _applySystemUi(_settings);
     final info = await _bridge.getDeviceInfo();
     _server.updateDeviceMetadata(deviceName: info.name, aspectRatio: 1.0);
     await _bridge.setKeepScreenAwake(_settings.keepScreenAwake);
     await _server.start();
   }
 
-  Future<void> _applySystemUi(bool fullscreen) {
-    return SystemChrome.setEnabledSystemUIMode(
-      fullscreen ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge,
+  Future<void> _applySystemUi(UpadSettings settings) async {
+    await SystemChrome.setEnabledSystemUIMode(
+      settings.fullscreen
+          ? SystemUiMode.immersiveSticky
+          : SystemUiMode.edgeToEdge,
+    );
+    await _bridge.setSystemUiOptions(
+      fullscreen: settings.fullscreen,
+      deferSystemGestures: settings.deferSystemGestures,
     );
   }
 
   void _updateSettings(UpadSettings next) {
     final prev = _settings;
-    final bgChanged = next.backgroundImageBase64 != prev.backgroundImageBase64;
+    final bgChanged = !identical(
+      next.backgroundImageBytes,
+      prev.backgroundImageBytes,
+    );
     final schemeInputsChanged =
         next.colorSource != prev.colorSource ||
         next.seedColorValue != prev.seedColorValue ||
@@ -111,12 +142,10 @@ class _UpadAppState extends State<UpadApp> {
 
     setState(() {
       _settings = next;
-      if (bgChanged) {
-        _backgroundBytes = next.decodeBackgroundBytes();
-      }
       if (schemeInputsChanged) {
+        final backgroundBytes = next.backgroundImageBytes;
         if (next.colorSource == ColorSourceMode.backdrop &&
-            _backgroundBytes != null) {
+            backgroundBytes != null) {
           if (prev.colorSource == ColorSourceMode.backdrop &&
               !bgChanged &&
               next.schemeVariant == prev.schemeVariant &&
@@ -126,21 +155,24 @@ class _UpadAppState extends State<UpadApp> {
               dark: applyOledSurface(_resolvedSchemes.dark, true),
             );
           }
-          unawaited(_resolveImageSchemes(next, _backgroundBytes!));
+          unawaited(_resolveImageSchemes(next, backgroundBytes));
         } else {
           ++_schemeGeneration;
           _resolvedSchemes = buildSeedSchemes(next);
         }
       }
     });
-    unawaited(next.save());
+    if (widget.persistSettings) {
+      unawaited(next.save());
+    }
     unawaited(_server.updateSettings(next));
     unawaited(_bridge.setKeepScreenAwake(next.keepScreenAwake));
-    unawaited(_applySystemUi(next.fullscreen));
+    unawaited(_applySystemUi(next));
   }
 
   @override
   void dispose() {
+    _lifecycleListener.dispose();
     _server.dispose();
     _liveState.dispose();
     super.dispose();
@@ -168,7 +200,6 @@ class _UpadAppState extends State<UpadApp> {
         server: _server,
         bridge: _bridge,
         liveState: _liveState,
-        backgroundBytes: _backgroundBytes,
         onSettingsChanged: _updateSettings,
       ),
     );
@@ -183,7 +214,6 @@ class UpadHomePage extends StatefulWidget {
     required this.bridge,
     required this.liveState,
     required this.onSettingsChanged,
-    this.backgroundBytes,
   });
 
   final UpadSettings settings;
@@ -191,7 +221,6 @@ class UpadHomePage extends StatefulWidget {
   final PencilBridge bridge;
   final PencilLiveState liveState;
   final ValueChanged<UpadSettings> onSettingsChanged;
-  final Uint8List? backgroundBytes;
 
   @override
   State<UpadHomePage> createState() => _UpadHomePageState();
@@ -233,8 +262,9 @@ class _UpadHomePageState extends State<UpadHomePage> {
       (gap - tapExtra).clamp(0.0, double.infinity),
     );
 
+    final backgroundBytes = settings.backgroundImageBytes;
     final hasSurroundingBackground =
-        widget.backgroundBytes != null && settings.showsBackgroundInSurrounding;
+        backgroundBytes != null && settings.showsBackgroundInSurrounding;
 
     return LayoutBuilder(
       key: _viewportKey,
@@ -288,6 +318,7 @@ class _UpadHomePageState extends State<UpadHomePage> {
               Expanded(
                 child: SafeArea(
                   top: false,
+                  bottom: !settings.ignoreBottomSafeArea,
                   child: Padding(
                     padding: EdgeInsets.fromLTRB(gap, 0, gap, gap),
                     child: DrawingArea(
@@ -295,7 +326,6 @@ class _UpadHomePageState extends State<UpadHomePage> {
                       server: widget.server,
                       bridge: widget.bridge,
                       liveState: widget.liveState,
-                      backgroundBytes: widget.backgroundBytes,
                       viewportKey: _viewportKey,
                       viewportSize: viewportSize,
                     ),
@@ -315,7 +345,7 @@ class _UpadHomePageState extends State<UpadHomePage> {
           children: [
             ColoredBox(color: Theme.of(context).colorScheme.surface),
             BackgroundLayer(
-              imageBytes: widget.backgroundBytes!,
+              imageBytes: backgroundBytes,
               fit: settings.boxFit,
               blur: settings.surroundingBlur,
               dim: settings.surroundingDim,
