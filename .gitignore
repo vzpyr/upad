@@ -1,7 +1,6 @@
 .dart_tool/
 .flutter-plugins-dependencies
 build/
-host/target/
 ios/Flutter/App.framework
 ios/Flutter/Flutter.framework
 ios/Flutter/Flutter.podspec
@@ -14,3 +13,4 @@ ios/Runner.xcodeproj/project.xcworkspace/xcuserdata/
 ios/Runner.xcodeproj/xcuserdata/
 ios/Runner.xcworkspace/xcuserdata/
 ios/Runner/GeneratedPluginRegistrant.*
+target/
