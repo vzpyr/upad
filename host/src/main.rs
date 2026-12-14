@@ -14,7 +14,6 @@ use std::time::Duration;
 
 use clap::Parser;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::TcpStream;
 use tokio::sync::{Mutex, RwLock};
 use tokio::time::{interval, sleep};
 
@@ -25,10 +24,10 @@ use crate::protocol::{
 };
 use crate::smoother::{CursorSmoother, SmoothingMode};
 use crate::tablets::{TABLET_PROFILES, TabletProfile, resolve_tablet_profile};
-use crate::usbip::{
-    VirtualTablet, check_vhci_accessible, find_hidraw_path, is_otd_virtual_device_present,
-};
+use crate::usbip::{VirtualTablet, find_hidraw_path, is_otd_virtual_device_present};
 use crate::usbmuxd::{AttachedDevice, UsbmuxEvent, connect_device, next_event, open_listener};
+
+const USBMUXD_SOCKET_PATH: &str = "/var/run/usbmuxd";
 
 #[derive(Parser, Debug)]
 #[command(
@@ -40,9 +39,6 @@ struct Cli {
     #[arg(long, default_value_t = 49200)]
     port: u16,
 
-    #[arg(long, default_value = "/var/run/usbmuxd")]
-    usbmuxd_socket: PathBuf,
-
     #[arg(long, default_value = "pth-860")]
     tablet: String,
 
@@ -52,14 +48,8 @@ struct Cli {
     #[arg(long, default_value_t = 240)]
     rate: u16,
 
-    #[arg(long, value_name = "FILTER", num_args = 0..=1, default_missing_value = "")]
-    list_tablets: Option<String>,
-
     #[arg(long)]
-    tcp: Option<String>,
-
-    #[arg(long)]
-    check: bool,
+    list_tablets: bool,
 }
 
 struct HostState {
@@ -106,15 +96,8 @@ impl HostState {
     }
 }
 
-fn run_list_tablets(filter: &str) {
-    let q = filter.trim().to_ascii_lowercase();
+fn run_list_tablets() {
     for profile in TABLET_PROFILES {
-        if !q.is_empty()
-            && !profile.id.contains(&q)
-            && !profile.otd_name.to_ascii_lowercase().contains(&q)
-        {
-            continue;
-        }
         println!(
             "{:<30} {:<30} {:.1}x{:.1} mm  ratio={:.3}  p={}",
             profile.id,
@@ -125,39 +108,6 @@ fn run_list_tablets(filter: &str) {
             profile.max_pressure
         );
     }
-}
-
-fn run_check(usbmuxd_socket: &Path, profile: &TabletProfile) -> i32 {
-    let mut exit_code = 0;
-
-    match check_vhci_accessible() {
-        Ok(()) => println!("vhci_hcd: ok (/sys/devices/platform/vhci_hcd.0 accessible)"),
-        Err(e) => {
-            println!("vhci_hcd: error ({e})");
-            println!("hint: load vhci-hcd and install host/99-vhci.rules to /etc/udev/rules.d/");
-            exit_code = 1;
-        }
-    }
-
-    if usbmuxd_socket.exists() {
-        println!("usbmuxd: ok ({})", usbmuxd_socket.display());
-    } else {
-        println!("usbmuxd: missing ({})", usbmuxd_socket.display());
-        exit_code = 1;
-    }
-
-    match find_hidraw_path(profile) {
-        Some(path) => println!("hidraw: active ({path})"),
-        None => println!("hidraw: not created (start upad-host first)"),
-    }
-
-    if is_otd_virtual_device_present() {
-        println!("otd: virtual tablet detected");
-    } else {
-        println!("otd: virtual tablet not present");
-    }
-
-    exit_code
 }
 
 async fn run_smoother_loop(state: Arc<HostState>) {
@@ -290,27 +240,6 @@ where
     }
 }
 
-async fn run_tcp_loop(addr: String, state: Arc<HostState>) {
-    loop {
-        match TcpStream::connect(&addr).await {
-            Ok(stream) => {
-                let _ = stream.set_nodelay(true);
-                println!("tcp connected to {addr}");
-                if let Err(e) = handle_stream(stream, Arc::clone(&state)).await {
-                    println!("tcp session ended: {e}");
-                }
-                state.smoother.lock().await.reset();
-                let mut tablet = state.tablet.lock().await;
-                let _ = tablet.send_proximity_leave();
-            }
-            Err(e) => {
-                eprintln!("tcp connect to {addr} failed: {e}");
-            }
-        }
-        sleep(Duration::from_millis(750)).await;
-    }
-}
-
 async fn run_device_session(
     socket_path: PathBuf,
     device: AttachedDevice,
@@ -398,8 +327,8 @@ async fn run_usbmuxd_loop(socket_path: PathBuf, port: u16, state: Arc<HostState>
 async fn main() {
     let cli = Cli::parse();
 
-    if let Some(filter) = cli.list_tablets {
-        run_list_tablets(&filter);
+    if cli.list_tablets {
+        run_list_tablets();
         return;
     }
 
@@ -411,10 +340,6 @@ async fn main() {
         );
         std::process::exit(1);
     };
-
-    if cli.check {
-        std::process::exit(run_check(&cli.usbmuxd_socket, profile));
-    }
 
     let tablet = match VirtualTablet::create(profile) {
         Ok(tablet) => tablet,
@@ -448,15 +373,11 @@ async fn main() {
     let smoother_task = (cli.smooth != SmoothingMode::Off)
         .then(|| tokio::spawn(run_smoother_loop(Arc::clone(&state))));
 
-    let runner = if let Some(addr) = cli.tcp {
-        tokio::spawn(run_tcp_loop(addr, Arc::clone(&state)))
-    } else {
-        tokio::spawn(run_usbmuxd_loop(
-            cli.usbmuxd_socket,
-            cli.port,
-            Arc::clone(&state),
-        ))
-    };
+    let runner = tokio::spawn(run_usbmuxd_loop(
+        Path::new(USBMUXD_SOCKET_PATH).to_path_buf(),
+        cli.port,
+        Arc::clone(&state),
+    ));
 
     let _ = tokio::signal::ctrl_c().await;
     if let Some(task) = smoother_task {

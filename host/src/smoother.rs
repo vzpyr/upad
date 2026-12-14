@@ -9,8 +9,8 @@ pub enum SmoothingMode {
     #[default]
     Off,
     Low,
-    Balanced,
-    Smooth,
+    Medium,
+    High,
 }
 
 fn alpha(cutoff_hz: f32, dt: f32) -> f32 {
@@ -70,12 +70,12 @@ fn params_for(mode: SmoothingMode) -> Option<FilterParams> {
             beta: 25.0,
             d_cutoff: 10.0,
         }),
-        SmoothingMode::Balanced => Some(FilterParams {
+        SmoothingMode::Medium => Some(FilterParams {
             min_cutoff: 6.0,
             beta: 15.0,
             d_cutoff: 6.0,
         }),
-        SmoothingMode::Smooth => Some(FilterParams {
+        SmoothingMode::High => Some(FilterParams {
             min_cutoff: 3.0,
             beta: 8.0,
             d_cutoff: 4.0,
@@ -245,14 +245,14 @@ mod tests {
         let mut smoother = CursorSmoother::default();
         smoother.push_target(
             sample(0.8, 0.8, FLAG_IN_RANGE | FLAG_TIP_CONTACT),
-            SmoothingMode::Balanced,
+            SmoothingMode::Medium,
         );
-        smoother.push_target(sample(0.8, 0.8, 0), SmoothingMode::Balanced);
+        smoother.push_target(sample(0.8, 0.8, 0), SmoothingMode::Medium);
 
         let re_entry = smoother
             .push_target(
                 sample(0.1, 0.1, FLAG_IN_RANGE | FLAG_TIP_CONTACT),
-                SmoothingMode::Balanced,
+                SmoothingMode::Medium,
             )
             .unwrap();
         assert_eq!(re_entry.x_norm, 0.1);

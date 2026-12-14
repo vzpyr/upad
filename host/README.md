@@ -21,17 +21,13 @@ sudo udevadm trigger --subsystem-match=platform --attr-match=driver=vhci_hcd
 ```bash
 cd host
 cargo build --release
-cargo run --release -- --check
 cargo run --release
 ```
 
 ### Options
 
 - `--tablet <id>`: Emulated OTD tablet profile (e.g. `wacom-pth-860`, `wacom-pth-660`, `wacom-ctl-6100`, `xp-pen-star-g960`).
-- `--list-tablets [FILTER]`: List all 97 supported emulated tablet profiles (optionally filtered).
-- `--smooth <off|low|balanced|smooth>`: Enable host-side cursor smoothing (One Euro Filter resampled at `--rate` Hz, default `off`).
+- `--list-tablets`: List all 97 supported emulated tablet profiles.
+- `--smooth <off|low|medium|high>`: Enable host-side cursor smoothing (One Euro Filter resampled at `--rate` Hz, default `off`).
 - `--rate <hz>`: Output resampling rate in Hz when smoothing is enabled (default `240`).
 - `--port 49200`: TCP port forwarded to the iPadOS app over `usbmuxd`.
-- `--usbmuxd-socket /var/run/usbmuxd`: Path to the `usbmuxd` Unix socket.
-- `--tcp 127.0.0.1:49200`: Connect over direct TCP instead of `usbmuxd` for local testing.
-- `--check`: Verify `vhci_hcd`, `usbmuxd`, `/dev/hidraw*`, and OpenTabletDriver virtual device status.
