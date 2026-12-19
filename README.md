@@ -10,3 +10,7 @@ A Flutter app for turning your iPad into a drawing tablet
 - Sync the active tablet area aspect ratio
 - Apply optional One Euro cursor smoothing
 - Customize the colors, canvas, background, outline, reticle
+
+## License
+
+[MIT](LICENSE)
